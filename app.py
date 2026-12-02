@@ -76,80 +76,57 @@ if "items_db" not in st.session_state or "schedule" not in st.session_state:
     st.session_state.items_db = items_db
     st.session_state.schedule = schedule
 
-# --- ФУНКЦИИ ПОГОДЫ, ГОРОДА И ИИ ---
-@st.cache_data(ttl=3600)
-def detect_city():
-    try:
-        res = requests.get("http://ip-api.com", timeout=3)
-        if res.status_code == 200 and res.json().get("status") == "success":
-            return res.json().get("city", "Челябинск")
-    except Exception:
-        pass
-    return "Челябинск"
-
-@st.cache_data(ttl=3600)
+# --- ФУНКЦИИ ПОГОДЫ И ИИ ---
+@st.cache_data(ttl=1800)
 def get_weather(city):
+    """Получение реальной погоды для любого города через Open-Meteo API (без ключей)"""
     try:
-        url = f"https://wttr.in{city}?format=%t|%C&lang=ru"
-        res = requests.get(url, timeout=3)
-        if res.status_code == 200:
-            return res.text.strip().split("|")
+        # 1. Ищем координаты города
+        geo_url = f"https://open-meteo.com{city}&count=1&language=ru&format=json"
+        geo_res = requests.get(geo_url, timeout=5).json()
+        
+        if not geo_res.get("results"):
+            return "—", "Город не найден"
+            
+        lat = geo_res["results"][0]["latitude"]
+        lon = geo_res["results"][0]["longitude"]
+        
+        # 2. Получаем текущую погоду по координатам
+        weather_url = f"https://open-meteo.com{lat}&longitude={lon}&current=temperature_2m,weather_code"
+        w_res = requests.get(weather_url, timeout=5).json()
+        
+        temp = round(w_res["current"]["temperature_2m"])
+        code = w_res["current"]["weather_code"]
+        
+                # Расшифровка кодов погоды WMO
+        if code == 0:
+            desc = "Ясно ☀️"
+        elif code in (1, 2, 3):
+            desc = "Облачно ⛅"
+        elif code in (45, 48):
+            desc = "Туман 🌫"
+        elif code in (51, 53, 55, 61, 63, 65, 80, 81, 82):
+            desc = "Дождь 🌧"
+        elif code in (71, 73, 75, 77, 85, 86):
+            desc = "Снег ❄️"
+        elif code in (95, 96, 99):
+            desc = "Гроза ⛈"
+        else:
+            desc = "Пасмурно ☁️"
+
+            
+        sign = "+" if temp > 0 else ""
+        return f"{sign}{temp}°C", desc
     except Exception:
-        pass
-    return "-10°C", "Облачно (демо)"
-
-def recognize_text_cloud(image_bytes):
-    url = "https://ocr.space"
-    payload = {
-        "apikey": "helloworld",
-        "language": "rus",
-        "isOverlayRequired": False,
-        "OCREngine": 2
-    }
-    files = {"file": ("schedule.jpg", image_bytes, "image/jpeg")}
-    response = requests.post(url, data=payload, files=files, timeout=15)
-    result = response.json()
-    if result.get("IsErroredOnProcessing"):
-        raise Exception(result.get("ErrorMessage", ["Ошибка распознавания"])[0])
-    parsed = result.get("ParsedResults", [])
-    if parsed:
-        return parsed[0].get("ParsedText", "")
-    return ""
-
-def ai_process_schedule(base_lessons, message):
-    lessons = base_lessons.copy()
-    added_items = []
-    ai_logs = []
-    msg = message.lower()
-
-    if not msg.strip():
-        return lessons, added_items, ai_logs
-
-    for subject in st.session_state.items_db.keys():
-        subj_root = subject.lower()[:4] if len(subject) <= 5 else subject.lower()[:5]
-        if subj_root in msg:
-            if f"не будет {subj_root}" in msg or (subj_root in msg and ("не будет" in msg or "отмен" in msg or f"вместо {subj_root}" in msg)):
-                if subject in lessons:
-                    lessons = [l for l in lessons if l != subject]
-                    ai_logs.append(f"❌ ИИ убрал урок **{subject}** (обнаружена отмена/замена)")
-            elif subject not in lessons:
-                lessons.append(subject)
-                ai_logs.append(f"➕ ИИ добавил урок **{subject}**")
-
-    for keyword, item_name in EXTRA_ITEMS_KEYWORDS.items():
-        if keyword in msg:
-            added_items.append((item_name, "По сообщению учителя"))
-            ai_logs.append(f"🎒 ИИ добавил вещь: **{item_name}**")
-
-    return lessons, added_items, ai_logs
+        return "—", "Нет связи с сервером погоды"
 
 # --- БОКОВАЯ ПАНЕЛЬ ---
 with st.sidebar:
     st.header("🌤 Погодный модуль")
-    auto_city = detect_city()
-    city = st.text_input("Ваш город:", value=auto_city)
+    city = st.text_input("Введите ваш город:", value="Челябинск")
     temp, desc = get_weather(city)
     st.metric(label=f"Погода: {city}", value=temp, delta=desc, delta_color="off")
+
 
 # --- ОСНОВНОЙ ЭКРАН ---
 st.title("🎒 SmartPack AI")
