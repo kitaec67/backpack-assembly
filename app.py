@@ -177,7 +177,7 @@ def ai_process_schedule(base_lessons, message):
 # --- БОКОВАЯ ПАНЕЛЬ ---
 with st.sidebar:
     st.header("🌤 Погодный модуль")
-    city = st.text_input("Введите ваш город:", value="Челябинск")
+    city = st.text_input("Введите ваш город:", value="Пермь")
     temp, desc = get_weather(city)
     st.metric(label=f"Погода: {city}", value=temp, delta=desc, delta_color="off")
 
