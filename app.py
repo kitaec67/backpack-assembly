@@ -82,14 +82,24 @@ def get_weather(city):
     if not city.strip():
         return "—", "Введите город"
     try:
-        geo_res = requests.get(
-            "https://open-meteo.com",
-            params={"name": city.strip(), "count": 1, "language": "ru", "format": "json"},
-            timeout=5
-        ).json()
+        headers = {"User-Agent": "Mozilla/5.0"}
+        url = f"https://wttr.in{city.strip()}?format=j1&lang=ru"
+        res = requests.get(url, headers=headers, timeout=8).json()
         
-        if not geo_res.get("results"):
-            return "—", "Город не найден"
+        current = res["current_condition"][0]
+        temp = int(current["temp_C"])
+        
+        # Берем описание на русском (или английском, если русского нет)
+        if "lang_ru" in current and current["lang_ru"]:
+            desc = current["lang_ru"][0]["value"]
+        else:
+            desc = current["weatherDesc"][0]["value"]
+            
+        sign = "+" if temp > 0 else ""
+        return f"{sign}{temp}°C", desc
+    except Exception:
+        return "—", "Ошибка получения погоды"
+
             
         lat = geo_res["results"][0]["latitude"]
         lon = geo_res["results"][0]["longitude"]
