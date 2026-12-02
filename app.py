@@ -12,15 +12,23 @@ DATA_FILE = "user_data.json"
 DEFAULT_ITEMS_DB = {
     "Алгебра": ["Учебник Алгебра", "Тетрадь в клетку", "Калькулятор"],
     "Геометрия": ["Учебник Геометрия", "Циркуль и линейка", "Тетрадь"],
+    "Вероятность и статистика": ["Учебник Вероятность и статистика", "Тетрадь в клетку", "Калькулятор"],
     "Русский язык": ["Учебник Русский язык", "Тетрадь в линейку", "Словарь"],
     "Литература": ["Учебник Литература", "Тетрадь", "Книга для чтения"],
-    "Физкультура": ["Спортивная форма", "Кроссовки", "Бутылка воды"],
+    "Английский язык": ["Учебник English", "Workbook", "Словарь"],
+    "Немецкий язык": ["Учебник Немецкий язык", "Рабочая тетрадь", "Словарь"],
     "Физика": ["Учебник Физика", "Сборник задач", "Тетрадь для лабораторных"],
-    "Информатика": ["Рабочая тетрадь", "Флешка"],
-    "ИЗО": ["Альбом", "Краски гуашь", "Кисточки и стаканчик"],
-    "История": ["Учебник История", "Атлас и контурные карты", "Тетрадь"],
+    "Химия": ["Учебник Химия", "Тетрадь", "Таблица Менделеева"],
     "Биология": ["Учебник Биология", "Рабочая тетрадь", "Цветные карандаши"],
-    "Английский язык": ["Учебник English", "Workbook", "Словарь"]
+    "География": ["Учебник География", "Атлас и контурные карты", "Тетрадь"],
+    "История": ["Учебник История", "Атлас и контурные карты", "Тетрадь"],
+    "Обществознание": ["Учебник Обществознание", "Тетрадь", "Конституция РФ"],
+    "Информатика": ["Рабочая тетрадь", "Флешка"],
+    "ОБЗР": ["Учебник ОБЗР", "Тетрадь"],
+    "Технология (труды)": ["Фартук / халат", "Материалы для поделок", "Тетрадь"],
+    "ИЗО": ["Альбом", "Краски гуашь", "Кисточки и стаканчик"],
+    "Музыка": ["Тетрадь для нот", "Учебник Музыка"],
+    "Физкультура": ["Спортивная форма", "Кроссовки", "Бутылка воды"]
 }
 
 DEFAULT_SCHEDULE = {
@@ -43,14 +51,18 @@ EXTRA_ITEMS_KEYWORDS = {
 
 # --- РАБОТА С БАЗОЙ ДАННЫХ (JSON) ---
 def load_user_data():
+    items = DEFAULT_ITEMS_DB.copy()
+    sched = DEFAULT_SCHEDULE.copy()
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("items_db", DEFAULT_ITEMS_DB.copy()), data.get("schedule", DEFAULT_SCHEDULE.copy())
+                saved_items = data.get("items_db", {})
+                items.update(saved_items)
+                sched = data.get("schedule", sched)
         except Exception:
             pass
-    return DEFAULT_ITEMS_DB.copy(), DEFAULT_SCHEDULE.copy()
+    return items, sched
 
 def save_user_data():
     with open(DATA_FILE, "w", encoding="utf-8") as f:
@@ -114,7 +126,7 @@ def ai_process_schedule(base_lessons, message):
         return lessons, added_items, ai_logs
 
     for subject in st.session_state.items_db.keys():
-        subj_root = subject.lower()[:5]
+        subj_root = subject.lower()[:4] if len(subject) <= 5 else subject.lower()[:5]
         if subj_root in msg:
             if f"не будет {subj_root}" in msg or (subj_root in msg and ("не будет" in msg or "отмен" in msg or f"вместо {subj_root}" in msg)):
                 if subject in lessons:
@@ -151,7 +163,7 @@ with tab1:
     st.subheader("🤖 ИИ-корректировка по сообщению учителя")
     teacher_msg = st.text_area(
         "Вставьте текст из школьного чата (если есть замены или доп. задания):",
-        placeholder="Пример: Завтра вместо алгебры будет физика, принести циркуль и сменку!"
+        placeholder="Пример: Завтра вместо алгебры будет химия, принести циркуль и сменку!"
     )
 
     final_lessons, extra_items, logs = ai_process_schedule(st.session_state.schedule[day], teacher_msg)
@@ -223,9 +235,9 @@ with tab2:
                     
                     found_lessons = []
                     for subject in st.session_state.items_db.keys():
-                        if subject.lower()[:5] in recognized_text:
+                        subj_root = subject.lower()[:4] if len(subject) <= 5 else subject.lower()[:5]
+                        if subj_root in recognized_text:
                             found_lessons.append(subject)
-                    
                     if found_lessons:
                         st.session_state.schedule[target_day] = found_lessons
                         save_user_data()
@@ -234,7 +246,6 @@ with tab2:
                         st.warning("Не удалось точно сопоставить слова с предметами из базы. Попробуйте более четкое фото или настройте вручную во вкладке «Настроить расписание».")
                 except Exception as e:
                     st.error(f"Ошибка при работе OCR: {e}")
-
 # ВКЛАДКА 3: РУЧНАЯ НАСТРОЙКА РАСПИСАНИЯ И ВЕЩЕЙ
 with tab3:
     st.subheader("⚙️ Настройка расписания")
@@ -295,11 +306,10 @@ with tab3:
 
     st.divider()
     st.subheader("➕ Добавить свой новый предмет в базу")
-    new_subj = st.text_input("Название нового предмета (например: Химия):")
-    new_items = st.text_input("Нужные вещи через запятую (например: Учебник, Тетрадь, Таблица Менделеева):")
+    new_subj = st.text_input("Название нового предмета (например: Астрономия):")
+    new_items = st.text_input("Нужные вещи через запятую (например: Учебник, Тетрадь, Звездная карта):")
     if st.button("Добавить предмет"):
         if new_subj and new_items:
             st.session_state.items_db[new_subj.strip()] = [x.strip() for x in new_items.split(",") if x.strip()]
             save_user_data()
             st.success(f"Предмет «{new_subj}» добавлен и сохранен! Теперь его можно выбрать в расписании выше.")
-
