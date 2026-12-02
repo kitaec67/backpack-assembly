@@ -1,18 +1,24 @@
 import streamlit as st
 import requests
-import io
 import json
 import os
 import re
 import copy
 import urllib.parse
 from PIL import Image
+from pydantic import BaseModel
+from google import genai
+from google.genai import types
+from dotenv import load_dotenv
+
+# Загружаем API ключ из .env файла
+load_dotenv()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 st.set_page_config(page_title="SmartPack AI", page_icon="🎒", layout="centered")
 
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_data.json")
 
-# Добавлены Математика и Окружающий мир для младших классов
 DEFAULT_ITEMS_DB = {
     "Математика": ["Учебник Математика", "Тетрадь в клетку", "Линейка"],
     "Алгебра": ["Учебник Алгебра", "Тетрадь в клетку", "Калькулятор"],
@@ -45,80 +51,41 @@ DEFAULT_SCHEDULE = {
     "Пятница": ["Геометрия", "Информатика", "Английский язык"]
 }
 
-# С какого по какой класс преподается предмет
 SUBJECT_GRADES = {
-    "Математика": [1, 2, 3, 4, 5, 6],
-    "Алгебра": [7, 8, 9, 10, 11],
-    "Геометрия": [7, 8, 9, 10, 11],
-    "Вероятность и статистика": [7, 8, 9, 10, 11],
-    "Русский язык": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    "Литература": [5, 6, 7, 8, 9, 10, 11],
-    "Английский язык": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    "Немецкий язык": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    "Физика": [7, 8, 9, 10, 11],
-    "Химия": [8, 9, 10, 11],
-    "Биология": [5, 6, 7, 8, 9, 10, 11],
-    "География": [5, 6, 7, 8, 9, 10, 11],
-    "История": [5, 6, 7, 8, 9, 10, 11],
-    "Обществознание": [6, 7, 8, 9, 10, 11],
-    "Информатика": [7, 8, 9, 10, 11],
-    "ОБЗР": [8, 9, 10, 11],
-    "Окружающий мир": [1, 2, 3, 4],
-    "Технология (труды)": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    "ИЗО": [1, 2, 3, 4, 5, 6, 7, 8],
-    "Музыка": [1, 2, 3, 4, 5, 6, 7, 8],
-    "Физкультура": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-}
-
-EXTRA_ITEMS_KEYWORDS = {
-    "лыж": "Лыжи и ботинки",
-    "гуаш": "Краски гуашь",
-    "циркул": "Циркуль",
-    "атлас": "Атлас и контурные карты",
-    "сменк": "Сменная обувь",
-    "справк": "Медицинская справка",
-    "деньг": "Деньги на обед / экскурсию",
-    "денег": "Деньги на обед / экскурсию",
-    "зонт": "Зонт",
+    "Математика": list(range(1, 7)), "Алгебра": list(range(7, 12)), "Геометрия": list(range(7, 12)),
+    "Вероятность и статистика": list(range(7, 12)), "Русский язык": list(range(1, 12)),
+    "Литература": list(range(5, 12)), "Английский язык": list(range(2, 12)),
+    "Немецкий язык": list(range(2, 12)), "Физика": list(range(7, 12)), "Химия": list(range(8, 12)),
+    "Биология": list(range(5, 12)), "География": list(range(5, 12)), "История": list(range(5, 12)),
+    "Обществознание": list(range(6, 12)), "Информатика": list(range(7, 12)), "ОБЗР": list(range(8, 12)),
+    "Окружающий мир": list(range(1, 5)), "Технология (труды)": list(range(1, 12)),
+    "ИЗО": list(range(1, 9)), "Музыка": list(range(1, 9)), "Физкультура": list(range(1, 12))
 }
 
 SUBJECT_STEMS = {
-    "Математика": [r"\bматематик"],
-    "Алгебра": [r"\bалгебр"],
-    "Геометрия": [r"\bгеометр"],
-    "Вероятность и статистика": [r"\bвероятн", r"\bстатистик"],
-    "Русский язык": [r"\bрусск"],
-    "Литература": [r"\bлитератур"],
-    "Английский язык": [r"\bангл"],
-    "Немецкий язык": [r"\bнемец"],
-    "Физика": [r"\bфизик"],
-    "Химия": [r"\bхими"],
-    "Биология": [r"\bбиолог"],
-    "География": [r"\bгеограф"],
-    "История": [r"\bистори"],
-    "Обществознание": [r"\bобществ"],
-    "Информатика": [r"\bинформат"],
-    "ОБЗР": [r"\bобзр"],
-    "Окружающий мир": [r"\bокружающ"],
-    "Технология (труды)": [r"\bтехнолог", r"\bтруд"],
-    "ИЗО": [r"\bизо\b"],
-    "Музыка": [r"\bмузык"],
-    "Физкультура": [r"\bфизкультур", r"\bфиз-?ра"],
+    "Математика": [r"\bматем"], "Алгебра": [r"\bалгеб"], "Геометрия": [r"\bгеомет"],
+    "Вероятность и статистика": [r"\bвероятн", r"\bстатист"], "Русский язык": [r"\bрус\.?\s*яз", r"\bрусский"],
+    "Литература": [r"\bлитерат", r"\bлит-?ра"], "Английский язык": [r"\bангл", r"\bингл"],
+    "Немецкий язык": [r"\bнем"], "Физика": [r"\bфизик", r"\bфизик[аиу]"], "Химия": [r"\bхими"],
+    "Биология": [r"\bбиолог", r"\bбиол"], "География": [r"\bгеограф", r"\bгеогр"],
+    "История": [r"\bистор"], "Обществознание": [r"\bобществ"], "Информатика": [r"\bинформ", r"\bит"],
+    "ОБЗР": [r"\bобзр", r"\bобж"], "Окружающий мир": [r"\bокружающ", r"\bокр\.?\s*мир"],
+    "Технология (труды)": [r"\bтехнолог", r"\bтруд"], "ИЗО": [r"\bизо\b", r"\bизобраз"],
+    "Музыка": [r"\bмузык"], "Физкультура": [r"\bфизкультур", r"\bфиз-?ра", r"\bфизра"],
 }
 
 WEATHER_CODES = {
-    0: "Ясно", 1: "Малооблачно", 2: "Облачно", 3: "Пасмурно",
-    45: "Туман", 48: "Иней",
-    51: "Слабая морось", 53: "Морось", 55: "Сильная морось",
-    61: "Слабый дождь", 63: "Дождь", 65: "Сильный дождь",
-    71: "Слабый снег", 73: "Снег", 75: "Сильный снег",
-    77: "Снежные зёрна",
-    80: "Слабый ливень", 81: "Ливень", 82: "Сильный ливень",
-    85: "Снегопад", 86: "Сильный снегопад",
+    0: "Ясно", 1: "Малооблачно", 2: "Облачно", 3: "Пасмурно", 45: "Туман", 48: "Иней",
+    51: "Слабая морось", 53: "Морось", 55: "Сильная морось", 61: "Слабый дождь", 63: "Дождь",
+    65: "Сильный дождь", 71: "Слабый снег", 73: "Снег", 75: "Сильный снег", 77: "Снежные зёрна",
+    80: "Слабый ливень", 81: "Ливень", 82: "Сильный ливень", 85: "Снегопад", 86: "Сильный снегопад",
     95: "Гроза", 96: "Гроза с градом", 99: "Сильная гроза с градом",
 }
 
-# --- РАБОТА С ДАННЫМИ ---
+# Структура ответа от ИИ
+class ScheduleSchema(BaseModel):
+    lessons: list[str]
+
 def load_user_data():
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
@@ -130,9 +97,8 @@ def load_user_data():
             items.update(data.get("items_db", {}))
             sched = data.get("schedule", sched)
         except Exception as e:
-            err = f"Не удалось загрузить сохранённые данные: {e}. Используются значения по умолчанию."
+            err = f"Ошибка загрузки: {e}"
     return items, sched, err
-
 
 def save_user_data():
     try:
@@ -145,7 +111,6 @@ def save_user_data():
     except Exception as e:
         return str(e)
 
-
 if "items_db" not in st.session_state or "schedule" not in st.session_state:
     _items_db, _schedule, _load_err = load_user_data()
     st.session_state.items_db = _items_db
@@ -153,100 +118,75 @@ if "items_db" not in st.session_state or "schedule" not in st.session_state:
     if _load_err:
         st.session_state["load_error"] = _load_err
 
-
 def find_subjects(text: str, grade: int):
-    """Ищет упомянутые предметы, но только те, что доступны для указанного класса."""
     text = text.lower()
     found = []
     for subject, stems in SUBJECT_STEMS.items():
         if subject in st.session_state.items_db and grade in SUBJECT_GRADES.get(subject, []):
             if any(re.search(stem, text) for stem in stems):
-                found.append(subject)
+                if subject not in found: found.append(subject)
     return found
 
-
-# --- ПОГОДА ---
 @st.cache_data(ttl=600, show_spinner=False)
 def get_weather(city: str):
     city = city.strip()
-    if not city:
-        return "—", "Введите город"
-
+    if not city: return "—", "Введите город"
     q = urllib.parse.quote(city)
-
     try:
-        r = requests.get(
-            f"https://wttr.in/{q}?format=%t|%C&lang=ru&m",
-            headers={"User-Agent": "curl/7.68.0"},
-            timeout=5,
-        )
+        r = requests.get(f"https://wttr.in/{q}?format=%t|%C&lang=ru&m", headers={"User-Agent": "curl/7.68.0"}, timeout=5)
         if r.ok and "|" in r.text and "Unknown" not in r.text:
             t, d = r.text.strip().split("|", 1)
-            t, d = t.strip(), d.strip().capitalize()
-            if t and d:
-                return t, d
-    except requests.RequestException:
-        pass
+            return t.strip(), d.strip().capitalize()
+    except: pass
+    try:
+        g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "ru"}, timeout=5).json()
+        if g.get("results"):
+            lat, lon = g["results"][0]["latitude"], g["results"][0]["longitude"]
+            w = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "current": "temperature_2m,weather_code"}, timeout=5).json()
+            cur = w.get("current", {})
+            if cur.get("temperature_2m") is not None:
+                return f"{'+' if cur['temperature_2m'] > 0 else ''}{round(cur['temperature_2m'])}°C", WEATHER_CODES.get(cur.get("weather_code"), "Прогноз")
+    except: pass
+    return "н/д", "Нет данных"
+
+# --- НОВАЯ ФУНКЦИЯ ДЛЯ VISION-МОДЕЛИ ---
+def analyze_schedule_with_gemini(image_bytes, grade, class_letter):
+    if not GEMINI_API_KEY:
+        raise Exception("GEMINI_API_KEY не найден. Добавьте его в файл .env")
+    
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    
+    # Промпт, который объясняет ИИ, что от него хотят
+    prompt = f"""
+    На этом фото школьное расписание.
+    Найди в таблице колонку (или строку) для {grade}{class_letter} класса (или соответствующий профиль).
+    Выпиши названия всех предметов для этого класса в том порядке, в котором они идут сверху вниз (или слева направо).
+    Если в названии предмета есть пометки (например, "рус.яз." или "физ-ра"), укажи полное название.
+    Верни только список предметов в формате JSON.
+    """
 
     try:
-        g = requests.get(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": city, "count": 1, "language": "ru"},
-            timeout=5,
-        ).json()
-        if g.get("results"):
-            lat = g["results"][0]["latitude"]
-            lon = g["results"][0]["longitude"]
-            w = requests.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": lat, "longitude": lon,
-                    "current": "temperature_2m,weather_code",
-                },
-                timeout=5,
-            ).json()
-            cur = w.get("current", {})
-            t = cur.get("temperature_2m")
-            code = cur.get("weather_code")
-            if t is not None:
-                sign = "+" if t > 0 else ""
-                return f"{sign}{round(t)}°C", WEATHER_CODES.get(code, "Прогноз Open-Meteo")
-    except (requests.RequestException, KeyError, ValueError):
-        pass
+        response = client.models.generate_content(
+            model='gemini-2.0-flash-001',
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type='image/jpeg'),
+                prompt
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type='application/json',
+                response_schema=ScheduleSchema, # Заставляем ИИ вернуть строгий JSON
+            ),
+        )
+        # Парсим JSON и достаем список уроков
+        result = json.loads(response.text)
+        return result.get("lessons", [])
+    except Exception as e:
+        raise Exception(f"Ошибка Gemini API: {e}")
 
-    return "н/д", "Погода недоступна"
-
-
-# --- OCR ---
-def recognize_text_cloud(image_bytes):
-    url = "https://api.ocr.space/parse/image"
-    payload = {
-        "apikey": "helloworld",
-        "language": "rus",
-        "isOverlayRequired": False,
-        "OCREngine": 2,
-    }
-    files = {"file": ("schedule.jpg", image_bytes, "image/jpeg")}
-    response = requests.post(url, data=payload, files=files, timeout=20)
-    result = response.json()
-    if result.get("IsErroredOnProcessing"):
-        err = result.get("ErrorMessage", ["Ошибка распознавания"])
-        if isinstance(err, list):
-            err = err[0] if err else "Ошибка распознавания"
-        raise Exception(err)
-    parsed = result.get("ParsedResults", [])
-    if parsed:
-        return parsed[0].get("ParsedText", "")
-    return ""
-
-
-# --- РАЗБОР СООБЩЕНИЯ УЧИТЕЛЯ ---
 def ai_process_schedule(base_lessons, message: str, grade: int):
     lessons = list(base_lessons)
-    added_items = []
-    ai_logs = []
-    if not message.strip():
-        return lessons, added_items, ai_logs
+    added_items, ai_logs = [], []
+    if not message.strip(): return lessons, added_items, ai_logs
 
     clauses = [c.strip() for c in re.split(r"[.,;!?\n]+", message.lower()) if c.strip()]
 
@@ -256,295 +196,168 @@ def ai_process_schedule(base_lessons, message: str, grade: int):
             for s in find_subjects(m.group(1), grade):
                 if s in lessons:
                     lessons.remove(s)
-                    ai_logs.append(f"❌ ИИ убрал урок **{s}** (замена)")
+                    ai_logs.append(f"❌ ИИ убрал **{s}** (замена)")
             for s in find_subjects(m.group(2), grade):
                 if s not in lessons:
                     lessons.append(s)
-                    ai_logs.append(f"➕ ИИ добавил урок **{s}** (замена)")
+                    ai_logs.append(f"➕ ИИ добавил **{s}** (замена)")
             continue
-
         if "не будет" in clause or "отмен" in clause:
             for s in find_subjects(clause, grade):
                 if s in lessons:
                     lessons.remove(s)
-                    ai_logs.append(f"❌ ИИ убрал урок **{s}** (отмена)")
+                    ai_logs.append(f"❌ ИИ убрал **{s}** (отмена)")
             continue
-
         for s in find_subjects(clause, grade):
             if s not in lessons:
                 lessons.append(s)
-                ai_logs.append(f"➕ ИИ добавил урок **{s}**")
+                ai_logs.append(f"➕ ИИ добавил **{s}**")
 
-    msg = message.lower()
-    known_names = [name for name, _ in added_items]
-    for keyword, item_name in EXTRA_ITEMS_KEYWORDS.items():
-        if keyword in msg and item_name not in known_names:
-            added_items.append((item_name, "По сообщению учителя"))
-            known_names.append(item_name)
+    for keyword, item_name in {"лыж": "Лыжи", "гуаш": "Гуашь", "циркул": "Циркуль", "сменк": "Сменка", "деньг": "Деньги"}.items():
+        if keyword in message.lower():
+            added_items.append((item_name, "Сообщение учителя"))
             ai_logs.append(f"🎒 ИИ добавил вещь: **{item_name}**")
 
     return lessons, added_items, ai_logs
 
-
-# --- БОКОВАЯ ПАНЕЛЬ ---
 with st.sidebar:
     if "load_error" in st.session_state:
         st.warning(st.session_state.pop("load_error"))
 
-    # НОВОЕ: Выбор класса
     st.header("🎓 Профиль ученика")
-    grade = st.selectbox(
-        "В каком вы классе?", 
-        options=list(range(1, 12)), 
-        index=6, # По умолчанию 7 класс
-        help="От этого зависит, какие предметы появятся в расписании."
-    )
+    grade = st.selectbox("Параллель (Класс):", options=list(range(1, 12)), index=6)
+    class_letter = st.text_input("Буква класса или профиль:", value="А", help="Напишите 'А', 'Б' или 'Технологический'").strip()
     st.session_state.user_grade = grade
 
     st.divider()
-
-    st.header("🌤 Погодный модуль")
-    city = st.text_input("Введите ваш город:", value="Пермь")
+    st.header("🌤 Погода")
+    city = st.text_input("Город:", value="Пермь")
     temp, desc = get_weather(city)
-    st.metric(label=f"Погода: {city}", value=temp)
+    st.metric(label=city, value=temp)
     st.caption(desc)
 
-# --- ОСНОВНОЙ ЭКРАН ---
 st.title("🎒 SmartPack AI")
 
-tab1, tab2, tab3 = st.tabs([
-    "🎒 Сбор рюкзака",
-    "📸 Фото расписания (ИИ)",
-    "⚙️ Настроить расписание",
-])
+tab1, tab2, tab3 = st.tabs(["🎒 Сбор рюкзака", "📸 Фото расписания", "⚙️ Настроить"])
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
-    day = st.selectbox("📅 Выберите день недели:", list(st.session_state.schedule.keys()))
-
-    st.subheader("🤖 ИИ-корректировка по сообщению учителя")
-    teacher_msg = st.text_area(
-        "Вставьте текст из школьного чата (если есть замены или доп. задания):",
-        placeholder="Пример: Завтра вместо алгебры будет химия, принести циркуль и сменку!",
-    )
-
-    final_lessons, extra_items, logs = ai_process_schedule(
-        st.session_state.schedule[day], teacher_msg, st.session_state.user_grade
-    )
+    day = st.selectbox("📅 День недели:", list(st.session_state.schedule.keys()))
+    teacher_msg = st.text_area("Сообщение от учителя (замены):", placeholder="Вместо алгебры будет химия, принести циркуль.")
+    
+    final_lessons, extra_items, logs = ai_process_schedule(st.session_state.schedule[day], teacher_msg, grade)
 
     if logs:
-        with st.expander("🧠 Лог работы ИИ-ассистента", expanded=True):
-            for log in logs:
-                st.write(log)
+        with st.expander("🧠 Лог ИИ", expanded=True):
+            for log in logs: st.write(log)
 
-    if final_lessons:
-        numbered = [f"{i+1}. {subj}" for i, subj in enumerate(final_lessons)]
-        st.info(f"**Уроки на {day.lower()}:** {', '.join(numbered)}")
-    else:
-        st.info(f"**Уроки на {day.lower()}:** Уроков нет")
+    st.info(f"**Уроки:** {', '.join(final_lessons) if final_lessons else 'Нет уроков'}")
 
-    all_items = []
-    added_names = set()
+    all_items, added_names = [], set()
     for lesson in final_lessons:
-        for item_name in st.session_state.items_db.get(lesson, []):
-            if item_name not in added_names:
-                all_items.append((item_name, lesson))
-                added_names.add(item_name)
-    for item_name, source in extra_items:
-        if item_name not in added_names:
-            all_items.append((item_name, source))
-            added_names.add(item_name)
+        for item in st.session_state.items_db.get(lesson, []):
+            if item not in added_names:
+                all_items.append((item, lesson))
+                added_names.add(item)
+    for item, source in extra_items:
+        if item not in added_names:
+            all_items.append((item, source))
+            added_names.add(item)
 
     desc_l = desc.lower()
-    if any(w in desc_l for w in ("дожд", "ливень", "морось", "гроза")):
-        all_items.append(("Зонт", "Погода: осадки"))
-    if temp and temp.strip().startswith("-"):
-        m_t = re.search(r"-?\d+", temp)
-        if m_t and int(m_t.group()) <= -15:
-            all_items.append(("Тёплые варежки и шарф", f"Погода: {temp}"))
+    if any(w in desc_l for w in ("дожд", "ливень", "морось")): all_items.append(("Зонт", "Погода"))
+    if temp and temp.startswith("-") and int(re.search(r"-?\d+", temp).group()) <= -15:
+        all_items.append(("Варежки и шарф", f"Мороз {temp}"))
 
-    st.subheader("✅ Чек-лист вещей")
-
-    if st.button("🔄 Сбросить все галочки"):
+    st.subheader("✅ Чек-лист")
+    if st.button("🔄 Сбросить галочки"):
         for k in list(st.session_state.keys()):
-            if k.startswith("chk_"):
-                del st.session_state[k]
+            if k.startswith("chk_"): del st.session_state[k]
         st.rerun()
 
-    checked_count = 0
-    for idx, (item_name, source) in enumerate(all_items):
-        if st.checkbox(
-            f"**{item_name}** — *{source}*",
-            key=f"chk_{day}_{idx}_{item_name}",
-        ):
-            checked_count += 1
+    checked = 0
+    for idx, (item, source) in enumerate(all_items):
+        if st.checkbox(f"**{item}** — *{source}*", key=f"chk_{day}_{idx}_{item}"): checked += 1
 
-    st.divider()
-    progress = checked_count / len(all_items) if all_items else 0.0
-    st.progress(
-        progress,
-        text=f"Собрано: {int(progress * 100)}% ({checked_count} из {len(all_items)})",
-    )
+    st.progress(checked / len(all_items) if all_items else 0.0, text=f"Собрано {checked} из {len(all_items)}")
 
-# ================= ВКЛАДКА 2 =================
+# ================= ВКЛАДКА 2 (Gemini Vision) =================
 with tab2:
-    st.subheader("📸 Загрузите фото дневника или скриншот журнала")
+    st.subheader("📸 Умное распознавание расписания")
+    st.info("🤖 ИИ Vision-модель сама найдет вашу колонку в таблице. Просто загрузите общее фото расписания!")
 
-    target_day = st.selectbox(
-        "На какой день сохранить распознанное расписание?",
-        list(st.session_state.schedule.keys()),
-        key="ocr_day",
-    )
-    uploaded_file = st.file_uploader(
-        "Выберите изображение (JPG, PNG)", type=["jpg", "jpeg", "png"]
-    )
+    target_day = st.selectbox("На какой день сохранить?", list(st.session_state.schedule.keys()), key="ocr_day")
+    uploaded_file = st.file_uploader("Выберите изображение", type=["jpg", "png", "jpeg"])
 
     if uploaded_file is not None:
         image = Image.open(uploaded_file)
-        st.image(image, caption="Загруженное расписание", use_container_width=True)
+        st.image(image, caption="Загруженное фото", use_container_width=True)
 
-        if st.button("🔍 Распознать уроки через ИИ"):
-            with st.spinner("ИИ считывает текст с фотографии..."):
+        if st.button(f"🔍 Найти уроки для {grade}{class_letter}"):
+            with st.spinner("Gemini анализирует таблицу и ищет ваш класс..."):
                 try:
+                    # Конвертируем фото в байты
                     img_rgb = image.convert("RGB")
-                    img_rgb.thumbnail((1200, 1200))
-                    buf = io.BytesIO()
+                    img_rgb.thumbnail((1500, 1500)) # Уменьшаем, чтобы не превысить лимиты API
+                    from io import BytesIO
+                    buf = BytesIO()
                     img_rgb.save(buf, format="JPEG", quality=85)
+                    img_bytes = buf.getvalue()
 
-                    recognized_text = recognize_text_cloud(buf.getvalue())
-                    st.write("**Распознанный текст с фото:**")
-                    st.code(recognized_text or "— пусто —")
+                    # Отправляем в Gemini
+                    found_lessons = analyze_schedule_with_gemini(img_bytes, grade, class_letter)
+                    
+                    # Дополнительно фильтруем, чтобы отсеять то, чего нет в базе (на случай галлюцинаций ИИ)
+                    valid_lessons = []
+                    for lesson in found_lessons:
+                        matched = find_subjects(lesson, grade)
+                        if matched:
+                            valid_lessons.extend(matched)
+                        else:
+                            # Если ИИ нашел предмет, которого нет в базе, можно добавить его как есть, 
+                            # но лучше вывести предупреждение
+                            st.warning(f"ИИ нашел предмет '{lesson}', но его нет в базе вещей. Он будет пропущен.")
+                    
+                    # Убираем дубликаты, сохраняя порядок
+                    valid_lessons = list(dict.fromkeys(valid_lessons))
 
-                    # Ищем только предметы для текущего класса
-                    found_lessons = find_subjects(recognized_text, st.session_state.user_grade)
-
-                    if found_lessons:
-                        st.session_state.schedule[target_day] = found_lessons
-                        err = save_user_data()
-                        if err:
-                            st.warning(f"Найдено, но не сохранено на диск: {err}")
-                        st.success(
-                            f"✅ Найдены уроки для {st.session_state.user_grade} класса: **{', '.join(found_lessons)}**. "
-                            f"Расписание на **{target_day.lower()}** сохранено! "
-                            f"Перейдите во вкладку «Сбор рюкзака»."
-                        )
+                    if valid_lessons:
+                        st.session_state.schedule[target_day] = valid_lessons
+                        save_user_data()
+                        st.success(f"✅ Успешно распознано для {grade}{class_letter}: **{', '.join(valid_lessons)}**")
                     else:
-                        st.warning(
-                            f"Не удалось сопоставить текст с предметами для {st.session_state.user_grade} класса. "
-                            "Попробуйте более чёткое фото, смените класс в боковой панели или настройте вручную."
-                        )
+                        st.warning(f"ИИ не смог найти предметы для {grade}{class_letter}. Проверьте, есть ли этот класс на фото.")
                 except Exception as e:
-                    st.error(f"Ошибка при работе OCR: {e}")
+                    st.error(f"Ошибка: {e}")
 
 # ================= ВКЛАДКА 3 =================
 with tab3:
-    st.subheader("⚙️ Настройка расписания")
-    edit_day = st.selectbox(
-        "Выберите день для редактирования:",
-        list(st.session_state.schedule.keys()),
-        key="edit_day",
-    )
-
-    current_lessons = st.session_state.schedule[edit_day]
-    default_count = len(current_lessons)
-
-    lessons_count = st.number_input(
-        f"Количество уроков ({edit_day.lower()}):",
-        min_value=0,
-        max_value=12,
-        value=default_count,
-        step=1,
-        key=f"count_{edit_day}",
-    )
-
-    # Доступные предметы только для текущего класса
-    allowed_subjects = [
-        subj for subj in st.session_state.items_db.keys() 
-        if st.session_state.user_grade in SUBJECT_GRADES.get(subj, [])
-    ]
-    options_list = ["— Не выбран —"] + allowed_subjects
-
-    new_day_schedule = []
-    for i in range(int(lessons_count)):
-        default_val = current_lessons[i] if i < len(current_lessons) else "— Не выбран —"
-        # Если сохраненный предмет не подходит для текущего класса, сбрасываем на "Не выбран"
-        default_idx = options_list.index(default_val) if default_val in options_list else 0
+    st.subheader("⚙️ Ручная настройка")
+    edit_day = st.selectbox("День:", list(st.session_state.schedule.keys()), key="edit_day")
+    
+    allowed = [s for s in st.session_state.items_db.keys() if grade in SUBJECT_GRADES.get(s, [])]
+    opts = ["— Нет —"] + allowed
+    
+    curr_lessons = st.session_state.schedule[edit_day]
+    count = st.number_input("Количество уроков:", min_value=0, max_value=12, value=len(curr_lessons), key=f"c_{edit_day}")
+    
+    new_sched = []
+    for i in range(int(count)):
+        d_val = curr_lessons[i] if i < len(curr_lessons) else "— Нет —"
+        d_idx = opts.index(d_val) if d_val in opts else 0
+        ch = st.selectbox(f"{i+1}-й урок:", options=opts, index=d_idx, key=f"sl_{edit_day}_{i}")
+        if ch != "— Нет —": new_sched.append(ch)
         
-        chosen = st.selectbox(
-            f"{i + 1}-й урок:",
-            options=options_list,
-            index=default_idx,
-            key=f"slot_{edit_day}_{i}",
-        )
-        if chosen != "— Не выбран —":
-            new_day_schedule.append(chosen)
-
-    if st.button("💾 Сохранить расписание на этот день"):
-        st.session_state.schedule[edit_day] = new_day_schedule
-        err = save_user_data()
-        if err:
-            st.error(f"Не удалось сохранить: {err}")
-        else:
-            st.success(
-                f"Расписание на {edit_day.lower()} сохранено! "
-                f"Уроков: {len(new_day_schedule)}"
-            )
+    if st.button("💾 Сохранить"):
+        st.session_state.schedule[edit_day] = new_sched
+        save_user_data()
+        st.success("Сохранено!")
 
     st.divider()
-    st.subheader("🎒 Настройка вещей для предметов")
-
-    subj_to_edit = st.selectbox(
-        "Выберите предмет, чтобы изменить список вещей:",
-        options=list(st.session_state.items_db.keys()),
-        key="edit_items_subj",
-    )
-
-    current_items_str = ", ".join(st.session_state.items_db[subj_to_edit])
-    updated_items_str = st.text_input(
-        f"Вещи для предмета «{subj_to_edit}» (через запятую):",
-        value=current_items_str,
-        key=f"items_input_{subj_to_edit}",
-    )
-
-    if st.button("✏️ Обновить вещи для этого предмета"):
-        cleaned_items = [x.strip() for x in updated_items_str.split(",") if x.strip()]
-        if cleaned_items:
-            st.session_state.items_db[subj_to_edit] = cleaned_items
-            err = save_user_data()
-            if err:
-                st.error(f"Не удалось сохранить: {err}")
-            else:
-                st.success(f"Список вещей для «{subj_to_edit}» обновлён и сохранён!")
-        else:
-            st.warning("Список не может быть пустым. Введите хотя бы один предмет.")
-
-    st.divider()
-    st.subheader("➕ Добавить свой новый предмет в базу")
-    new_subj = st.text_input("Название нового предмета (например: Астрономия):")
-    new_items = st.text_input(
-        "Нужные вещи через запятую (например: Учебник, Тетрадь, Звёздная карта):"
-    )
-    if st.button("Добавить предмет"):
-        if new_subj and new_items:
-            subj_name = new_subj.strip()
-            st.session_state.items_db[subj_name] = [
-                x.strip() for x in new_items.split(",") if x.strip()
-            ]
-            
-            # Привязываем новый предмет к текущему классу
-            SUBJECT_GRADES.setdefault(subj_name, [st.session_state.user_grade])
-            SUBJECT_STEMS.setdefault(
-                subj_name,
-                [r"\b" + re.escape(subj_name.lower()[:5])],
-            )
-            
-            err = save_user_data()
-            if err:
-                st.error(f"Не удалось сохранить: {err}")
-            else:
-                st.success(
-                    f"Предмет «{subj_name}» добавлен для {st.session_state.user_grade} класса. "
-                    f"Теперь его можно выбрать в расписании."
-                )
-        else:
-            st.warning("Введите и название предмета, и список вещей.")
+    st.subheader("🎒 Настройка вещей")
+    subj = st.selectbox("Предмет:", options=list(st.session_state.items_db.keys()))
+    items_str = st.text_input("Вещи (через запятую):", value=", ".join(st.session_state.items_db[subj]))
+    if st.button("✏️ Обновить вещи"):
+        st.session_state.items_db[subj] = [x.strip() for x in items_str.split(",") if x.strip()]
+        save_user_data()
+        st.success("Вещи обновлены!")
