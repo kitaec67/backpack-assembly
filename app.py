@@ -1,0 +1,305 @@
+import streamlit as st
+import requests
+import io
+import json
+import os
+from PIL import Image
+
+st.set_page_config(page_title="SmartPack AI", page_icon="🎒", layout="centered")
+
+DATA_FILE = "user_data.json"
+
+DEFAULT_ITEMS_DB = {
+    "Алгебра": ["Учебник Алгебра", "Тетрадь в клетку", "Калькулятор"],
+    "Геометрия": ["Учебник Геометрия", "Циркуль и линейка", "Тетрадь"],
+    "Русский язык": ["Учебник Русский язык", "Тетрадь в линейку", "Словарь"],
+    "Литература": ["Учебник Литература", "Тетрадь", "Книга для чтения"],
+    "Физкультура": ["Спортивная форма", "Кроссовки", "Бутылка воды"],
+    "Физика": ["Учебник Физика", "Сборник задач", "Тетрадь для лабораторных"],
+    "Информатика": ["Рабочая тетрадь", "Флешка"],
+    "ИЗО": ["Альбом", "Краски гуашь", "Кисточки и стаканчик"],
+    "История": ["Учебник История", "Атлас и контурные карты", "Тетрадь"],
+    "Биология": ["Учебник Биология", "Рабочая тетрадь", "Цветные карандаши"],
+    "Английский язык": ["Учебник English", "Workbook", "Словарь"]
+}
+
+DEFAULT_SCHEDULE = {
+    "Понедельник": ["Алгебра", "Русский язык", "Физкультура"],
+    "Вторник": ["Физика", "Геометрия", "Информатика"],
+    "Среда": ["Русский язык", "ИЗО", "Физкультура"],
+    "Четверг": ["Алгебра", "Физика", "История"],
+    "Пятница": ["Геометрия", "Информатика", "Английский язык"]
+}
+
+EXTRA_ITEMS_KEYWORDS = {
+    "лыжи": "Лыжи и ботинки",
+    "гуашь": "Краски гуашь",
+    "циркуль": "Циркуль",
+    "атлас": "Атлас и контурные карты",
+    "сменк": "Сменная обувь",
+    "справк": "Медицинская справка",
+    "деньг": "Деньги на обед / экскурсию"
+}
+
+# --- РАБОТА С БАЗОЙ ДАННЫХ (JSON) ---
+def load_user_data():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data.get("items_db", DEFAULT_ITEMS_DB.copy()), data.get("schedule", DEFAULT_SCHEDULE.copy())
+        except Exception:
+            pass
+    return DEFAULT_ITEMS_DB.copy(), DEFAULT_SCHEDULE.copy()
+
+def save_user_data():
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump({
+            "items_db": st.session_state.items_db,
+            "schedule": st.session_state.schedule
+        }, f, ensure_ascii=False, indent=4)
+
+if "items_db" not in st.session_state or "schedule" not in st.session_state:
+    items_db, schedule = load_user_data()
+    st.session_state.items_db = items_db
+    st.session_state.schedule = schedule
+
+# --- ФУНКЦИИ ПОГОДЫ, ГОРОДА И ИИ ---
+@st.cache_data(ttl=3600)
+def detect_city():
+    try:
+        res = requests.get("http://ip-api.com", timeout=3)
+        if res.status_code == 200 and res.json().get("status") == "success":
+            return res.json().get("city", "Челябинск")
+    except Exception:
+        pass
+    return "Челябинск"
+
+@st.cache_data(ttl=3600)
+def get_weather(city):
+    try:
+        url = f"https://wttr.in{city}?format=%t|%C&lang=ru"
+        res = requests.get(url, timeout=3)
+        if res.status_code == 200:
+            return res.text.strip().split("|")
+    except Exception:
+        pass
+    return "-10°C", "Облачно (демо)"
+
+def recognize_text_cloud(image_bytes):
+    url = "https://ocr.space"
+    payload = {
+        "apikey": "helloworld",
+        "language": "rus",
+        "isOverlayRequired": False,
+        "OCREngine": 2
+    }
+    files = {"file": ("schedule.jpg", image_bytes, "image/jpeg")}
+    response = requests.post(url, data=payload, files=files, timeout=15)
+    result = response.json()
+    if result.get("IsErroredOnProcessing"):
+        raise Exception(result.get("ErrorMessage", ["Ошибка распознавания"])[0])
+    parsed = result.get("ParsedResults", [])
+    if parsed:
+        return parsed[0].get("ParsedText", "")
+    return ""
+
+def ai_process_schedule(base_lessons, message):
+    lessons = base_lessons.copy()
+    added_items = []
+    ai_logs = []
+    msg = message.lower()
+
+    if not msg.strip():
+        return lessons, added_items, ai_logs
+
+    for subject in st.session_state.items_db.keys():
+        subj_root = subject.lower()[:5]
+        if subj_root in msg:
+            if f"не будет {subj_root}" in msg or (subj_root in msg and ("не будет" in msg or "отмен" in msg or f"вместо {subj_root}" in msg)):
+                if subject in lessons:
+                    lessons = [l for l in lessons if l != subject]
+                    ai_logs.append(f"❌ ИИ убрал урок **{subject}** (обнаружена отмена/замена)")
+            elif subject not in lessons:
+                lessons.append(subject)
+                ai_logs.append(f"➕ ИИ добавил урок **{subject}**")
+
+    for keyword, item_name in EXTRA_ITEMS_KEYWORDS.items():
+        if keyword in msg:
+            added_items.append((item_name, "По сообщению учителя"))
+            ai_logs.append(f"🎒 ИИ добавил вещь: **{item_name}**")
+
+    return lessons, added_items, ai_logs
+
+# --- БОКОВАЯ ПАНЕЛЬ ---
+with st.sidebar:
+    st.header("🌤 Погодный модуль")
+    auto_city = detect_city()
+    city = st.text_input("Ваш город:", value=auto_city)
+    temp, desc = get_weather(city)
+    st.metric(label=f"Погода: {city}", value=temp, delta=desc, delta_color="off")
+
+# --- ОСНОВНОЙ ЭКРАН ---
+st.title("🎒 SmartPack AI")
+
+tab1, tab2, tab3 = st.tabs(["🎒 Сбор рюкзака", "📸 Фото расписания (ИИ)", "⚙️ Настроить расписание"])
+
+# ВКЛАДКА 1: СБОР РЮКЗАКА
+with tab1:
+    day = st.selectbox("📅 Выберите день недели:", list(st.session_state.schedule.keys()))
+    
+    st.subheader("🤖 ИИ-корректировка по сообщению учителя")
+    teacher_msg = st.text_area(
+        "Вставьте текст из школьного чата (если есть замены или доп. задания):",
+        placeholder="Пример: Завтра вместо алгебры будет физика, принести циркуль и сменку!"
+    )
+
+    final_lessons, extra_items, logs = ai_process_schedule(st.session_state.schedule[day], teacher_msg)
+
+    if logs:
+        with st.expander("🧠 Лог работы ИИ-ассистента", expanded=True):
+            for log in logs:
+                st.write(log)
+
+    if final_lessons:
+        numbered_lessons = [f"{i+1}. {subj}" for i, subj in enumerate(final_lessons)]
+        st.info(f"**Уроки на {day.lower()}:** {', '.join(numbered_lessons)}")
+    else:
+        st.info(f"**Уроки на {day.lower()}:** Уроков нет")
+
+    all_items = []
+    added_items_set = set()
+
+    for lesson in final_lessons:
+        for item_name in st.session_state.items_db.get(lesson, []):
+            if item_name not in added_items_set:
+                all_items.append((item_name, lesson))
+                added_items_set.add(item_name)
+                
+    all_items.extend(extra_items)
+
+    if "дождь" in desc.lower():
+        all_items.append(("Зонт", "Погода: дождь"))
+    elif "-" in temp and any(char.isdigit() for char in temp):
+        try:
+            t_val = int(''.join(filter(lambda x: x.isdigit() or x == '-', temp)))
+            if t_val <= -15:
+                all_items.append(("Теплые варежки и шарф", f"Погода: мороз {temp}"))
+        except ValueError:
+            pass
+
+    st.subheader("✅ Чек-лист вещей")
+    checked_count = 0
+    for idx, (item_name, source) in enumerate(all_items):
+        if st.checkbox(f"**{item_name}** — *{source}*", key=f"chk_{day}_{idx}_{item_name}"):
+            checked_count += 1
+
+    st.divider()
+    progress = checked_count / len(all_items) if all_items else 0
+    st.progress(progress, text=f"Собрано: {int(progress * 100)}% ({checked_count} из {len(all_items)})")
+
+# ВКЛАДКА 2: РАСПОЗНАВАНИЕ ФОТО РАСПИСАНИЯ
+with tab2:
+    st.subheader("📸 Загрузите фото дневника или скриншот журнала")
+    st.write("Облачная нейросеть (OCR) распознает названия предметов на картинке и сохранит их в расписание.")
+    
+    target_day = st.selectbox("На какой день сохранить распознанное расписание?", list(st.session_state.schedule.keys()), key="ocr_day")
+    uploaded_file = st.file_uploader("Выберите изображение (JPG, PNG)", type=["jpg", "jpeg", "png"])
+
+    if uploaded_file is not None:
+        image = Image.open(uploaded_file)
+        st.image(image, caption="Загруженное расписание", use_container_width=True)
+        
+        if st.button("🔍 Распознать уроки через ИИ"):
+            with st.spinner("ИИ считывает текст с фотографии..."):
+                try:
+                    img_rgb = image.convert("RGB")
+                    img_rgb.thumbnail((1200, 1200))
+                    buf = io.BytesIO()
+                    img_rgb.save(buf, format="JPEG", quality=85)
+                    
+                    recognized_text = recognize_text_cloud(buf.getvalue()).lower()
+                    st.write("**Распознанный текст с фото:**", recognized_text)
+                    
+                    found_lessons = []
+                    for subject in st.session_state.items_db.keys():
+                        if subject.lower()[:5] in recognized_text:
+                            found_lessons.append(subject)
+                    
+                    if found_lessons:
+                        st.session_state.schedule[target_day] = found_lessons
+                        save_user_data()
+                        st.success(f"✅ Найдены уроки: **{', '.join(found_lessons)}**. Расписание на **{target_day.lower()}** сохранено! Перейдите во вкладку «Сбор рюкзака».")
+                    else:
+                        st.warning("Не удалось точно сопоставить слова с предметами из базы. Попробуйте более четкое фото или настройте вручную во вкладке «Настроить расписание».")
+                except Exception as e:
+                    st.error(f"Ошибка при работе OCR: {e}")
+
+# ВКЛАДКА 3: РУЧНАЯ НАСТРОЙКА РАСПИСАНИЯ И ВЕЩЕЙ
+with tab3:
+    st.subheader("⚙️ Настройка расписания")
+    edit_day = st.selectbox("Выберите день для редактирования:", list(st.session_state.schedule.keys()), key="edit_day")
+    
+    current_lessons = st.session_state.schedule[edit_day]
+    
+    default_count = len(current_lessons) if len(current_lessons) > 0 else 5
+    lessons_count = st.number_input(
+        f"Количество уроков ({edit_day.lower()}):",
+        min_value=1,
+        max_value=12,
+        value=default_count,
+        step=1,
+        key=f"count_{edit_day}"
+    )
+    
+    options_list = ["— Не выбран —"] + list(st.session_state.items_db.keys())
+    
+    new_day_schedule = []
+    for i in range(int(lessons_count)):
+        default_val = current_lessons[i] if i < len(current_lessons) else "— Не выбран —"
+        default_idx = options_list.index(default_val) if default_val in options_list else 0
+        
+        chosen = st.selectbox(f"{i + 1}-й урок:", options=options_list, index=default_idx, key=f"slot_{edit_day}_{i}")
+        if chosen != "— Не выбран —":
+            new_day_schedule.append(chosen)
+            
+    if st.button("💾 Сохранить расписание на этот день"):
+        st.session_state.schedule[edit_day] = new_day_schedule
+        save_user_data()
+        st.success(f"Расписание на {edit_day.lower()} сохранено! Уроков: {len(new_day_schedule)}")
+
+    st.divider()
+    st.subheader("🎒 Настройка вещей для предметов")
+    
+    subj_to_edit = st.selectbox(
+        "Выберите предмет, чтобы изменить список вещей:",
+        options=list(st.session_state.items_db.keys()),
+        key="edit_items_subj"
+    )
+    
+    current_items_str = ", ".join(st.session_state.items_db[subj_to_edit])
+    updated_items_str = st.text_input(
+        f"Вещи для предмета «{subj_to_edit}» (через запятую):",
+        value=current_items_str,
+        key=f"items_input_{subj_to_edit}"
+    )
+    
+    if st.button("✏️ Обновить вещи для этого предмета"):
+        cleaned_items = [x.strip() for x in updated_items_str.split(",") if x.strip()]
+        if cleaned_items:
+            st.session_state.items_db[subj_to_edit] = cleaned_items
+            save_user_data()
+            st.success(f"Список вещей для предмета «{subj_to_edit}» успешно обновлен и сохранен!")
+        else:
+            st.warning("Список вещей не может быть пустым. Введите хотя бы один предмет.")
+
+    st.divider()
+    st.subheader("➕ Добавить свой новый предмет в базу")
+    new_subj = st.text_input("Название нового предмета (например: Химия):")
+    new_items = st.text_input("Нужные вещи через запятую (например: Учебник, Тетрадь, Таблица Менделеева):")
+    if st.button("Добавить предмет"):
+        if new_subj and new_items:
+            st.session_state.items_db[new_subj.strip()] = [x.strip() for x in new_items.split(",") if x.strip()]
+            save_user_data()
+            st.success(f"Предмет «{new_subj}» добавлен и сохранен! Теперь его можно выбрать в расписании выше.")
+
