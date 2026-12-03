@@ -255,51 +255,92 @@ with tab2:
 
     max_lessons = max([len(l) for l in st.session_state.schedule.values()] + [0])
     
-    # Оборачиваем таблицу в div с overflow-x: auto для мобильных телефонов
-    table_html = "<div style='overflow-x: auto; width: 100%; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);'>"
-    
-    # min-width: 600px не даст таблице сжаться на телефоне, появится скролл
-    table_html += "<table style='width:100%; min-width: 600px; border-collapse: collapse; text-align: center;'>"
+    # Добавляем CSS-стили для таблицы. 
+    # color-scheme: light dark - запрещает браузеру телефона насильно инвертировать цвета.
+    table_html = """
+    <style>
+        .schedule-wrapper {
+            overflow-x: auto;
+            width: 100%;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            -webkit-overflow-scrolling: touch; /* Плавный скролл на iOS */
+        }
+        .custom-table {
+            width: 100%;
+            min-width: 600px;
+            border-collapse: collapse;
+            text-align: center;
+            color-scheme: light dark;
+        }
+        .custom-table th, .custom-table td {
+            padding: 12px 8px;
+            border: 1px solid var(--secondary-background-color, #ddd);
+            color: var(--text-color, #333) !important; /* Принудительно цвет текста из темы */
+        }
+        .custom-table th {
+            background-color: var(--primary-color, #00796b);
+            color: #ffffff !important;
+            font-weight: bold;
+        }
+        .custom-table .today-header {
+            background-color: #4CAF50;
+            color: #ffffff !important;
+        }
+        .custom-table .lesson-num {
+            font-weight: bold;
+            background-color: var(--secondary-background-color, #f0f2f6);
+        }
+        .custom-table .empty-cell {
+            color: var(--text-color, #999) !important;
+            opacity: 0.5;
+        }
+        .custom-table .today-cell {
+            background-color: rgba(76, 175, 80, 0.15) !important; /* Полупрозрачный зеленый */
+            font-weight: bold;
+        }
+        /* Зебра для строк с уроками (чередование фона) */
+        .custom-table tr:nth-child(even) td:not(.today-cell):not(.lesson-num) {
+            background-color: var(--background-color, #fff);
+        }
+        .custom-table tr:nth-child(odd) td:not(.today-cell):not(.lesson-num) {
+            background-color: var(--secondary-background-color, #f9f9f9);
+        }
+    </style>
+    <div class="schedule-wrapper">
+        <table class="custom-table">
+    """
     
     # --- ЗАГОЛОВКИ ---
-    table_html += "<tr>"
-    # Используем цвета из темы Streamlit
-    table_html += "<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--primary-color, #00796b); color: white;'>Урок</th>"
-    
+    table_html += "<tr><th>Урок</th>"
     for day_name in st.session_state.schedule.keys():
         if day_name == today_name:
-            # Сегодняшний день выделяем полупрозрачным зеленым (работает и в темной, и в светлой теме)
-            table_html += f"<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: rgba(76, 175, 80, 0.7); color: white;'>🔥 {day_name}</th>"
+            table_html += f"<th class='today-header'>🔥 {day_name}</th>"
         else:
-            table_html += f"<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--secondary-background-color, #f0f2f6); color: var(--text-color, #333);'>{day_name}</th>"
+            table_html += f"<th>{day_name}</th>"
     table_html += "</tr>"
 
     # --- ЯЧЕЙКИ С УРОКАМИ ---
     for i in range(max_lessons):
         table_html += "<tr>"
-        table_html += f"<td style='padding: 10px; font-weight: bold; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--secondary-background-color, #f0f2f6); color: var(--text-color, #333);'>{i+1}</td>"
+        table_html += f"<td class='lesson-num'>{i+1}</td>"
         
         for day_name, lessons in st.session_state.schedule.items():
             lesson = lessons[i] if i < len(lessons) else "—"
             
-            # Базовые стили для ячейки (цвет текста и рамки берем из темы)
-            cell_style = "padding: 10px; border: 1px solid var(--secondary-background-color, #ddd); color: var(--text-color, #333);"
-            
-            # Зебра для читаемости (чередование фона)
-            if i % 2 == 0:
-                cell_style += " background-color: var(--background-color, #fff);"
-            else:
-                cell_style += " background-color: rgba(128, 128, 128, 0.05);"
-
-            # Подсветка сегодняшнего дня
+            # Определяем класс ячейки
+            cell_class = ""
             if day_name == today_name and lesson != "—":
-                cell_style += " background-color: rgba(76, 175, 80, 0.15); font-weight: bold;"
+                cell_class = "today-cell"
+            elif lesson == "—":
+                cell_class = "empty-cell"
             
-            table_html += f"<td style='{cell_style}'>{lesson}</td>"
+            table_html += f"<td class='{cell_class}'>{lesson}</td>"
         table_html += "</tr>"
         
     table_html += "</table></div>"
     
+    # Выводим нашу красивую таблицу
     st.markdown(table_html, unsafe_allow_html=True)
     
     st.divider()
