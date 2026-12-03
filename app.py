@@ -5,15 +5,9 @@ import os
 import re
 import copy
 import urllib.parse
+import base64
 from PIL import Image
-from pydantic import BaseModel
-from google import genai
-from google.genai import types
-from dotenv import load_dotenv
-
-# Загружаем API ключ из .env файла
-load_dotenv()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+from openai import OpenAI
 
 st.set_page_config(page_title="SmartPack AI", page_icon="🎒", layout="centered")
 
@@ -82,10 +76,6 @@ WEATHER_CODES = {
     95: "Гроза", 96: "Гроза с градом", 99: "Сильная гроза с градом",
 }
 
-# Структура ответа от ИИ
-class ScheduleSchema(BaseModel):
-    lessons: list[str]
-
 def load_user_data():
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
@@ -149,39 +139,44 @@ def get_weather(city: str):
     except: pass
     return "н/д", "Нет данных"
 
-# --- НОВАЯ ФУНКЦИЯ ДЛЯ VISION-МОДЕЛИ ---
+# ================= НОВАЯ ФУНКЦИЯ ДЛЯ PROXYAPI =================
 def analyze_schedule_with_gemini(image_bytes, grade, class_letter):
-    if not GEMINI_API_KEY:
-        raise Exception("GEMINI_API_KEY не найден. Добавьте его в файл .env")
-    
-    client = genai.Client(api_key=GEMINI_API_KEY)
-    
-    # Промпт, который объясняет ИИ, что от него хотят
+    # 👇 ВСТАВЬТЕ ВАШ КЛЮЧ ИЗ PROXYAPI ВНУТРЬ КАВЫЧЕК 👇
+    PROXY_API_KEY = "sk-H5RDW3exBOqXPDYwWsZeTgQLL8aByCDB" 
+
+    client = OpenAI(
+        base_url="https://api.proxyapi.ru/v1", # Российский прокси
+        api_key=PROXY_API_KEY,
+    )
+
+    base64_image = base64.b64encode(image_bytes).decode('utf-8')
+
     prompt = f"""
     На этом фото школьное расписание.
     Найди в таблице колонку (или строку) для {grade}{class_letter} класса (или соответствующий профиль).
-    Выпиши названия всех предметов для этого класса в том порядке, в котором они идут сверху вниз (или слева направо).
-    Если в названии предмета есть пометки (например, "рус.яз." или "физ-ра"), укажи полное название.
-    Верни только список предметов в формате JSON.
+    Выпиши названия всех предметов для этого класса в том порядке, в котором они идут сверху вниз.
+    Верни только список предметов в формате JSON, например: {{"lessons": ["Алгебра", "Русский язык", "Физика"]}}
     """
 
     try:
-        response = client.models.generate_content(
-            model='gemini-2.0-flash-001',
-            contents=[
-                types.Part.from_bytes(data=image_bytes, mime_type='image/jpeg'),
-                prompt
+        response = client.chat.completions.create(
+            model="gemini/gemini-1.5-flash", # Модель Gemini через прокси
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
+                    ]
+                }
             ],
-            config=types.GenerateContentConfig(
-                response_mime_type='application/json',
-                response_schema=ScheduleSchema, # Заставляем ИИ вернуть строгий JSON
-            ),
+            response_format={ "type": "json_object" }
         )
-        # Парсим JSON и достаем список уроков
-        result = json.loads(response.text)
+        
+        result = json.loads(response.choices[0].message.content)
         return result.get("lessons", [])
     except Exception as e:
-        raise Exception(f"Ошибка Gemini API: {e}")
+        raise Exception(f"Ошибка ProxyAPI: {e}")
 
 def ai_process_schedule(base_lessons, message: str, grade: int):
     lessons = list(base_lessons)
@@ -220,6 +215,7 @@ def ai_process_schedule(base_lessons, message: str, grade: int):
 
     return lessons, added_items, ai_logs
 
+# --- БОКОВАЯ ПАНЕЛЬ ---
 with st.sidebar:
     if "load_error" in st.session_state:
         st.warning(st.session_state.pop("load_error"))
@@ -281,10 +277,10 @@ with tab1:
 
     st.progress(checked / len(all_items) if all_items else 0.0, text=f"Собрано {checked} из {len(all_items)}")
 
-# ================= ВКЛАДКА 2 (Gemini Vision) =================
+# ================= ВКЛАДКА 2 (ProxyAPI Vision) =================
 with tab2:
     st.subheader("📸 Умное распознавание расписания")
-    st.info("🤖 ИИ Vision-модель сама найдет вашу колонку в таблице. Просто загрузите общее фото расписания!")
+    st.info("🤖 ИИ сам найдет вашу колонку в таблице. Просто загрузите общее фото расписания!")
 
     target_day = st.selectbox("На какой день сохранить?", list(st.session_state.schedule.keys()), key="ocr_day")
     uploaded_file = st.file_uploader("Выберите изображение", type=["jpg", "png", "jpeg"])
@@ -294,31 +290,25 @@ with tab2:
         st.image(image, caption="Загруженное фото", use_container_width=True)
 
         if st.button(f"🔍 Найти уроки для {grade}{class_letter}"):
-            with st.spinner("Gemini анализирует таблицу и ищет ваш класс..."):
+            with st.spinner("ИИ анализирует таблицу и ищет ваш класс..."):
                 try:
-                    # Конвертируем фото в байты
                     img_rgb = image.convert("RGB")
-                    img_rgb.thumbnail((1500, 1500)) # Уменьшаем, чтобы не превысить лимиты API
+                    img_rgb.thumbnail((1500, 1500))
                     from io import BytesIO
                     buf = BytesIO()
                     img_rgb.save(buf, format="JPEG", quality=85)
                     img_bytes = buf.getvalue()
 
-                    # Отправляем в Gemini
                     found_lessons = analyze_schedule_with_gemini(img_bytes, grade, class_letter)
                     
-                    # Дополнительно фильтруем, чтобы отсеять то, чего нет в базе (на случай галлюцинаций ИИ)
                     valid_lessons = []
                     for lesson in found_lessons:
                         matched = find_subjects(lesson, grade)
                         if matched:
                             valid_lessons.extend(matched)
                         else:
-                            # Если ИИ нашел предмет, которого нет в базе, можно добавить его как есть, 
-                            # но лучше вывести предупреждение
                             st.warning(f"ИИ нашел предмет '{lesson}', но его нет в базе вещей. Он будет пропущен.")
                     
-                    # Убираем дубликаты, сохраняя порядок
                     valid_lessons = list(dict.fromkeys(valid_lessons))
 
                     if valid_lessons:
