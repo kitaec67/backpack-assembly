@@ -144,7 +144,7 @@ def get_gspread_client():
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     return gspread.authorize(creds)
 
-def load_user_data():
+def load_user_data(user_name):
     items          = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched          = copy.deepcopy(DEFAULT_SCHEDULE)
     total_score    = 0
@@ -160,28 +160,34 @@ def load_user_data():
         sh = gc.open_by_url(SPREADSHEET_URL)
         worksheet = sh.sheet1
         
-        # Читаем ячейку A2
-        cell_value = worksheet.acell('A2').value
+        # Ищем ячейку с таким именем пользователя
+        cell = worksheet.find(user_name)
         
-        if cell_value:
-            data = json.loads(cell_value)
-            items.update(data.get("items_db", {}))
-            sched         = data.get("schedule", sched)
-            total_score   = data.get("total_score", 0)
-            active_theme  = data.get("active_theme", "default")
-            unlocked      = data.get("unlocked_themes", ["default"])
-            max_lives     = data.get("max_lives", DEFAULT_MAX_LIVES)
-            streak        = data.get("streak", 1)
-            last_login    = data.get("last_login", last_login)
+        if cell:
+            # Если имя найдено, берем JSON из колонки B этой же строки
+            cell_value = worksheet.cell(cell.row, 2).value
+            if cell_value:
+                data = json.loads(cell_value)
+                items.update(data.get("items_db", {}))
+                sched         = data.get("schedule", sched)
+                total_score   = data.get("total_score", 0)
+                active_theme  = data.get("active_theme", "default")
+                unlocked      = data.get("unlocked_themes", ["default"])
+                max_lives     = data.get("max_lives", DEFAULT_MAX_LIVES)
+                streak        = data.get("streak", 1)
+                last_login    = data.get("last_login", last_login)
     except Exception as e:
-        # Если таблица пустая (первый запуск), ошибки не будет
         if "not found" not in str(e).lower() and "APIError" not in str(e):
-            err = f"Ошибка загрузки из Google Sheets: {e}"
+            err = f"Ошибка загрузки: {e}"
             
     return items, sched, total_score, active_theme, unlocked, max_lives, streak, last_login, err
 
 
 def save_user_data():
+    user_name = st.session_state.get("user_name")
+    if not user_name:
+        return
+        
     try:
         gc = get_gspread_client()
         sh = gc.open_by_url(SPREADSHEET_URL)
@@ -197,6 +203,21 @@ def save_user_data():
             "streak":          st.session_state.streak,
             "last_login":      st.session_state.last_login,
         }
+        
+        json_string = json.dumps(data, ensure_ascii=False)
+        
+        # Ищем строку с именем пользователя
+        cell = worksheet.find(user_name)
+        
+        if cell:
+            # Если строка есть, обновляем только колонку B
+            worksheet.update_cell(cell.row, 2, json_string)
+        else:
+            # Если пользователя нет, добавляем новую строку [Имя, Данные]
+            worksheet.append_row([user_name, json_string])
+            
+    except Exception as e:
+        st.error(f"Не удалось сохранить данные: {e}")
         
         # Превращаем в JSON и пишем в A2
         json_string = json.dumps(data, ensure_ascii=False)
@@ -373,7 +394,33 @@ def flush_toasts():
     for msg, icon in st.session_state.toasts:
         st.toast(msg, icon=icon)
     st.session_state.toasts = []
+# ============================================================
+# АВТОРИЗАЦИЯ ПОЛЬЗОВАТЕЛЯ
+# ============================================================
+if "user_name" not in st.session_state:
+    st.title("🎒 SmartPack")
+    st.info("👋 Добро пожаловать! Введите ваше имя или никнейм, чтобы сохранять свой прогресс.")
+    
+    with st.form("login_form"):
+        name_input = st.text_input("Ваше имя:")
+        submit = st.form_submit_button("Войти в приложение")
+        
+        if submit:
+            if name_input.strip():
+                st.session_state.user_name = name_input.strip()
+                st.rerun()
+            else:
+                st.error("Пожалуйста, введите имя.")
+                
+    # Останавливаем загрузку сайта, пока не введено имя
+    st.stop()
 
+# ============================================================
+# ИНИЦИАЛИЗАЦИЯ ДАННЫХ (только если имя уже введено)
+# ============================================================
+if "items_db" not in st.session_state:
+    (_items, _sched, _score, _active, _unlocked,
+     _max_lives, _streak, _last_login, _err) = load_user_data(st.session_state.user_name)
 
 # ============================================================
 # ИНИЦИАЛИЗАЦИЯ SESSION STATE
