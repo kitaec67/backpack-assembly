@@ -9,6 +9,9 @@ import re
 import copy
 import datetime
 import random
+import gspread
+from google.oauth2.service_account import Credentials
+SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1H_z62UGc3UA6XLyOx_V1OnAsNEmOE1IW2YjGBlmigJI/edit?gid=0#gid=0"
 
 st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
 
@@ -131,6 +134,16 @@ WEATHER_CODES = {
 # ============================================================
 # ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 # ============================================================
+def get_gspread_client():
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive"
+    ]
+    # Берем данные из secrets.toml
+    creds_dict = dict(st.secrets["gcp_service_account"])
+    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+    return gspread.authorize(creds)
+
 def load_user_data():
     items          = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched          = copy.deepcopy(DEFAULT_SCHEDULE)
@@ -139,14 +152,19 @@ def load_user_data():
     unlocked       = ["default"]
     max_lives      = DEFAULT_MAX_LIVES
     streak         = 1
-    # ВАЖНО: по умолчанию — СЕГОДНЯ (новый пользователь не получает бонус за «вчера»)
     last_login     = str(datetime.date.today())
     err            = None
 
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
+    try:
+        gc = get_gspread_client()
+        sh = gc.open_by_url(SPREADSHEET_URL)
+        worksheet = sh.sheet1
+        
+        # Читаем ячейку A2
+        cell_value = worksheet.acell('A2').value
+        
+        if cell_value:
+            data = json.loads(cell_value)
             items.update(data.get("items_db", {}))
             sched         = data.get("schedule", sched)
             total_score   = data.get("total_score", 0)
@@ -155,26 +173,37 @@ def load_user_data():
             max_lives     = data.get("max_lives", DEFAULT_MAX_LIVES)
             streak        = data.get("streak", 1)
             last_login    = data.get("last_login", last_login)
-        except Exception as e:
-            err = f"Ошибка загрузки: {e}"
+    except Exception as e:
+        # Если таблица пустая (первый запуск), ошибки не будет
+        if "not found" not in str(e).lower() and "APIError" not in str(e):
+            err = f"Ошибка загрузки из Google Sheets: {e}"
+            
     return items, sched, total_score, active_theme, unlocked, max_lives, streak, last_login, err
 
 
 def save_user_data():
     try:
-        with open(DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump({
-                "items_db":        st.session_state.items_db,
-                "schedule":        st.session_state.schedule,
-                "total_score":     st.session_state.total_score,
-                "active_theme":    st.session_state.active_theme,
-                "unlocked_themes": st.session_state.unlocked_themes,
-                "max_lives":       st.session_state.max_lives,
-                "streak":          st.session_state.streak,
-                "last_login":      st.session_state.last_login,
-            }, f, ensure_ascii=False, indent=4)
+        gc = get_gspread_client()
+        sh = gc.open_by_url(SPREADSHEET_URL)
+        worksheet = sh.sheet1
+        
+        data = {
+            "items_db":        st.session_state.items_db,
+            "schedule":        st.session_state.schedule,
+            "total_score":     st.session_state.total_score,
+            "active_theme":    st.session_state.active_theme,
+            "unlocked_themes": st.session_state.unlocked_themes,
+            "max_lives":       st.session_state.max_lives,
+            "streak":          st.session_state.streak,
+            "last_login":      st.session_state.last_login,
+        }
+        
+        # Превращаем в JSON и пишем в A2
+        json_string = json.dumps(data, ensure_ascii=False)
+        worksheet.update('A2', [[json_string]])
+        
     except Exception as e:
-        st.error(f"Не удалось сохранить данные: {e}")
+        st.error(f"Не удалось сохранить данные в Google Sheets: {e}")
 
 
 def get_rank(score):
