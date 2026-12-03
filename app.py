@@ -249,47 +249,57 @@ with tab1:
 with tab2:
     st.subheader("📅 Ваше расписание на неделю")
     
-    # Определяем текущий день недели
     days_ru = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
     today_idx = datetime.datetime.now().weekday()
-    today_name = days_ru[today_idx]
+    today_name = days_ru[today_idx] if today_idx < 7 else "Понедельник"
 
-    # Собираем таблицу
     max_lessons = max([len(l) for l in st.session_state.schedule.values()] + [0])
     
-    # Формируем красивую таблицу
-    table_html = "<table style='width:100%; border-collapse: collapse; text-align: center; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.1);'>"
+    # Оборачиваем таблицу в div с overflow-x: auto для мобильных телефонов
+    table_html = "<div style='overflow-x: auto; width: 100%; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);'>"
     
-    # Заголовки (Дни недели)
-    table_html += "<tr style='background-color: #00796b; color: white;'>"
-    table_html += "<th style='padding: 10px; border: 1px solid #ddd;'>Урок</th>"
+    # min-width: 600px не даст таблице сжаться на телефоне, появится скролл
+    table_html += "<table style='width:100%; min-width: 600px; border-collapse: collapse; text-align: center;'>"
+    
+    # --- ЗАГОЛОВКИ ---
+    table_html += "<tr>"
+    # Используем цвета из темы Streamlit
+    table_html += "<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--primary-color, #00796b); color: white;'>Урок</th>"
     
     for day_name in st.session_state.schedule.keys():
-        # Подсвечиваем сегодняшний день
         if day_name == today_name:
-            table_html += f"<th style='padding: 10px; border: 1px solid #ddd; background-color: #4caf50;'>🔥 {day_name}</th>"
+            # Сегодняшний день выделяем полупрозрачным зеленым (работает и в темной, и в светлой теме)
+            table_html += f"<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: rgba(76, 175, 80, 0.7); color: white;'>🔥 {day_name}</th>"
         else:
-            table_html += f"<th style='padding: 10px; border: 1px solid #ddd;'>{day_name}</th>"
+            table_html += f"<th style='padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--secondary-background-color, #f0f2f6); color: var(--text-color, #333);'>{day_name}</th>"
     table_html += "</tr>"
 
-    # Строки (Уроки)
+    # --- ЯЧЕЙКИ С УРОКАМИ ---
     for i in range(max_lessons):
-        table_html += "<tr style='border-bottom: 1px solid #eee;'>"
-        table_html += f"<td style='padding: 10px; font-weight: bold; background-color: #f5f5f5; border: 1px solid #ddd;'>{i+1}</td>"
+        table_html += "<tr>"
+        table_html += f"<td style='padding: 10px; font-weight: bold; border: 1px solid var(--secondary-background-color, #ddd); background-color: var(--secondary-background-color, #f0f2f6); color: var(--text-color, #333);'>{i+1}</td>"
         
         for day_name, lessons in st.session_state.schedule.items():
             lesson = lessons[i] if i < len(lessons) else "—"
-            cell_style = "padding: 10px; border: 1px solid #ddd;"
-            # Подсветка ячеек сегодняшнего дня
+            
+            # Базовые стили для ячейки (цвет текста и рамки берем из темы)
+            cell_style = "padding: 10px; border: 1px solid var(--secondary-background-color, #ddd); color: var(--text-color, #333);"
+            
+            # Зебра для читаемости (чередование фона)
+            if i % 2 == 0:
+                cell_style += " background-color: var(--background-color, #fff);"
+            else:
+                cell_style += " background-color: rgba(128, 128, 128, 0.05);"
+
+            # Подсветка сегодняшнего дня
             if day_name == today_name and lesson != "—":
-                cell_style += " background-color: #e8f5e9;"
+                cell_style += " background-color: rgba(76, 175, 80, 0.15); font-weight: bold;"
             
             table_html += f"<td style='{cell_style}'>{lesson}</td>"
         table_html += "</tr>"
         
-    table_html += "</table>"
+    table_html += "</table></div>"
     
-    # Выводим таблицу
     st.markdown(table_html, unsafe_allow_html=True)
     
     st.divider()
