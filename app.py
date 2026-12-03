@@ -7,6 +7,7 @@ import re
 import copy
 import urllib.parse
 import datetime
+import random
 from PIL import Image
 
 st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
@@ -76,9 +77,12 @@ WEATHER_CODES = {
     95: "Гроза", 96: "Гроза с градом", 99: "Сильная гроза с градом",
 }
 
+# --- ЗАГРУЗКА И СОХРАНЕНИЕ ДАННЫХ ---
 def load_user_data():
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
+    total_score = 0
+    theme = "default"
     err = None
     if os.path.exists(DATA_FILE):
         try:
@@ -86,27 +90,58 @@ def load_user_data():
                 data = json.load(f)
             items.update(data.get("items_db", {}))
             sched = data.get("schedule", sched)
+            total_score = data.get("total_score", 0)
+            theme = data.get("theme", "default")
         except Exception as e:
             err = f"Ошибка загрузки: {e}"
-    return items, sched, err
+    return items, sched, total_score, theme, err
 
 def save_user_data():
     try:
         with open(DATA_FILE, "w", encoding="utf-8") as f:
             json.dump({
                 "items_db": st.session_state.items_db,
-                "schedule": st.session_state.schedule
+                "schedule": st.session_state.schedule,
+                "total_score": st.session_state.total_score,
+                "theme": st.session_state.theme
             }, f, ensure_ascii=False, indent=4)
     except Exception as e:
         st.error(f"Не удалось сохранить данные: {e}")
 
-if "items_db" not in st.session_state or "schedule" not in st.session_state:
-    _items_db, _schedule, _load_err = load_user_data()
-    st.session_state.items_db = _items_db
-    st.session_state.schedule = _schedule
-    if _load_err:
-        st.session_state["load_error"] = _load_err
+# Инициализация состояния
+if "items_db" not in st.session_state:
+    _items, _sched, _score, _theme, _err = load_user_data()
+    st.session_state.items_db = _items
+    st.session_state.schedule = _sched
+    st.session_state.total_score = _score
+    st.session_state.theme = _theme
+    if _err: st.session_state["load_error"] = _err
 
+def get_rank(score):
+    if score < 100: return "🐣 Новичок"
+    if score < 300: return "🎒 Опытный сборщик"
+    if score < 600: return "🚀 Мастер рюкзаков"
+    return "👑 Гуру расписания"
+
+# --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ ---
+if st.session_state.theme == "space":
+    st.markdown("""
+    <style>
+        .stApp { background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); color: white; }
+        [data-testid="stSidebar"] { background: #1a1a2e; }
+        h1, h2, h3, p, span, div { color: #e0e0e0 !important; }
+    </style>
+    """, unsafe_allow_html=True)
+elif st.session_state.theme == "forest":
+    st.markdown("""
+    <style>
+        .stApp { background: linear-gradient(135deg, #1d976c, #93f9b9); }
+        [data-testid="stSidebar"] { background: #2d6a4f; }
+        h1, h2, h3, p, span, div { color: #1b4332 !important; }
+    </style>
+    """, unsafe_allow_html=True)
+
+# --- ОСТАЛЬНЫЕ ФУНКЦИИ ---
 def find_subjects(text: str, grade: int):
     text = text.lower()
     found = []
@@ -127,52 +162,31 @@ def get_weather(city: str):
             t, d = r.text.strip().split("|", 1)
             return t.strip(), d.strip().capitalize()
     except: pass
-    try:
-        g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "ru"}, timeout=5).json()
-        if g.get("results"):
-            lat, lon = g["results"][0]["latitude"], g["results"][0]["longitude"]
-            w = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "current": "temperature_2m,weather_code"}, timeout=5).json()
-            cur = w.get("current", {})
-            if cur.get("temperature_2m") is not None:
-                return f"{'+' if cur['temperature_2m'] > 0 else ''}{round(cur['temperature_2m'])}°C", WEATHER_CODES.get(cur.get("weather_code"), "Прогноз")
-    except: pass
     return "н/д", "Нет данных"
 
 def process_teacher_message(base_lessons, message: str, grade: int):
     lessons = list(base_lessons)
     added_items, logs = [], []
     if not message.strip(): return lessons, added_items, logs
-
     clauses = [c.strip() for c in re.split(r"[.,;!?\n]+", message.lower()) if c.strip()]
-
     for clause in clauses:
         m = re.search(r"вместо\s+(.+?)\s+будет\s+(.+)", clause)
         if m:
             for s in find_subjects(m.group(1), grade):
-                if s in lessons:
-                    lessons.remove(s)
-                    logs.append(f"❌ Убран урок **{s}** (замена)")
+                if s in lessons: lessons.remove(s); logs.append(f"❌ Убран урок **{s}**")
             for s in find_subjects(m.group(2), grade):
-                if s not in lessons:
-                    lessons.append(s)
-                    logs.append(f"➕ Добавлен урок **{s}** (замена)")
+                if s not in lessons: lessons.append(s); logs.append(f"➕ Добавлен урок **{s}**")
             continue
         if "не будет" in clause or "отмен" in clause:
             for s in find_subjects(clause, grade):
-                if s in lessons:
-                    lessons.remove(s)
-                    logs.append(f"❌ Убран урок **{s}** (отмена)")
+                if s in lessons: lessons.remove(s); logs.append(f"❌ Убран урок **{s}**")
             continue
         for s in find_subjects(clause, grade):
-            if s not in lessons:
-                lessons.append(s)
-                logs.append(f"➕ Добавлен урок **{s}**")
-
+            if s not in lessons: lessons.append(s); logs.append(f"➕ Добавлен урок **{s}**")
     for keyword, item_name in {"лыж": "Лыжи", "гуаш": "Гуашь", "циркул": "Циркуль", "сменк": "Сменка", "деньг": "Деньги", "зонт": "Зонт"}.items():
         if keyword in message.lower():
             added_items.append((item_name, "Сообщение учителя"))
             logs.append(f"🎒 Добавлена вещь: **{item_name}**")
-
     return lessons, added_items, logs
 
 # --- БОКОВАЯ ПАНЕЛЬ ---
@@ -183,7 +197,11 @@ with st.sidebar:
     st.header("🎓 Профиль ученика")
     grade = st.selectbox("Параллель (Класс):", options=list(range(1, 12)), index=6)
     class_letter = st.text_input("Буква класса:", value="А").strip()
-    st.session_state.user_grade = grade
+    
+    # Отображение очков и звания
+    st.divider()
+    st.metric("🏆 Общие очки", st.session_state.total_score)
+    st.info(f"**Ваше звание:** {get_rank(st.session_state.total_score)}")
 
     st.divider()
     st.header("🌤 Погода")
@@ -194,21 +212,18 @@ with st.sidebar:
 
 st.title("🎒 SmartPack")
 
-# Делаем 4 вкладки
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🎒 Сбор рюкзака", 
     "📅 Расписание на неделю", 
     "⚙️ Настройки",
-    "🎮 Мини-игра"
+    "🎮 Мини-игра",
+    "🛍️ Магазин"
 ])
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
     day = st.radio("📅 Выберите день:", list(st.session_state.schedule.keys()), horizontal=True)
-    
-    st.subheader("🤖 Корректировка по тексту")
-    teacher_msg = st.text_area("Вставьте сообщение от учителя (если есть):", placeholder="Вместо алгебры будет химия, принести циркуль.")
-    
+    teacher_msg = st.text_area("Сообщение от учителя:", placeholder="Вместо алгебры будет химия...")
     final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, grade)
 
     if logs:
@@ -216,17 +231,13 @@ with tab1:
             for log in logs: st.write(log)
 
     st.info(f"**Уроки на {day.lower()}:** {', '.join(final_lessons) if final_lessons else 'Нет уроков'}")
-
+    
     all_items, added_names = [], set()
     for lesson in final_lessons:
         for item in st.session_state.items_db.get(lesson, []):
-            if item not in added_names:
-                all_items.append((item, lesson))
-                added_names.add(item)
+            if item not in added_names: all_items.append((item, lesson)); added_names.add(item)
     for item, source in extra_items:
-        if item not in added_names:
-            all_items.append((item, source))
-            added_names.add(item)
+        if item not in added_names: all_items.append((item, source)); added_names.add(item)
 
     desc_l = desc.lower()
     if any(w in desc_l for w in ("дожд", "ливень", "морось")): all_items.append(("Зонт", "Погода"))
@@ -242,119 +253,51 @@ with tab1:
     checked = 0
     for idx, (item, source) in enumerate(all_items):
         if st.checkbox(f"**{item}** — *{source}*", key=f"chk_{day}_{idx}_{item}"): checked += 1
-
     st.progress(checked / len(all_items) if all_items else 0.0, text=f"Собрано {checked} из {len(all_items)}")
 
-# ================= ВКЛАДКА 2 (РАСПИСАНИЕ НА НЕДЕЛЮ) =================
+# ================= ВКЛАДКА 2 (РАСПИСАНИЕ) =================
 with tab2:
     st.subheader("📅 Ваше расписание на неделю")
-    
     days_ru = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
-    today_idx = datetime.datetime.now().weekday()
-    today_name = days_ru[today_idx] if today_idx < 7 else "Понедельник"
-
+    today_name = days_ru[datetime.datetime.now().weekday()]
     max_lessons = max([len(l) for l in st.session_state.schedule.values()] + [0])
     
-    # Добавляем CSS-стили для таблицы. 
-    # color-scheme: light dark - запрещает браузеру телефона насильно инвертировать цвета.
-    table_html = """
-    <style>
-        .schedule-wrapper {
-            overflow-x: auto;
-            width: 100%;
-            border-radius: 10px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-            -webkit-overflow-scrolling: touch; /* Плавный скролл на iOS */
-        }
-        .custom-table {
-            width: 100%;
-            min-width: 600px;
-            border-collapse: collapse;
-            text-align: center;
-            color-scheme: light dark;
-        }
-        .custom-table th, .custom-table td {
-            padding: 12px 8px;
-            border: 1px solid var(--secondary-background-color, #ddd);
-            color: var(--text-color, #333) !important; /* Принудительно цвет текста из темы */
-        }
-        .custom-table th {
-            background-color: var(--primary-color, #00796b);
-            color: #ffffff !important;
-            font-weight: bold;
-        }
-        .custom-table .today-header {
-            background-color: #4CAF50;
-            color: #ffffff !important;
-        }
-        .custom-table .lesson-num {
-            font-weight: bold;
-            background-color: var(--secondary-background-color, #f0f2f6);
-        }
-        .custom-table .empty-cell {
-            color: var(--text-color, #999) !important;
-            opacity: 0.5;
-        }
-        .custom-table .today-cell {
-            background-color: rgba(76, 175, 80, 0.15) !important; /* Полупрозрачный зеленый */
-            font-weight: bold;
-        }
-        /* Зебра для строк с уроками (чередование фона) */
-        .custom-table tr:nth-child(even) td:not(.today-cell):not(.lesson-num) {
-            background-color: var(--background-color, #fff);
-        }
-        .custom-table tr:nth-child(odd) td:not(.today-cell):not(.lesson-num) {
-            background-color: var(--secondary-background-color, #f9f9f9);
-        }
-    </style>
-    <div class="schedule-wrapper">
-        <table class="custom-table">
-    """
+    table_html = """<style>
+        .schedule-wrapper { overflow-x: auto; width: 100%; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); -webkit-overflow-scrolling: touch; }
+        .custom-table { width: 100%; min-width: 600px; border-collapse: collapse; text-align: center; color-scheme: light dark; }
+        .custom-table th, .custom-table td { padding: 12px 8px; border: 1px solid var(--secondary-background-color, #ddd); color: var(--text-color, #333) !important; }
+        .custom-table th { background-color: var(--primary-color, #00796b); color: #ffffff !important; font-weight: bold; }
+        .custom-table .today-header { background-color: #4CAF50; color: #ffffff !important; }
+        .custom-table .lesson-num { font-weight: bold; background-color: var(--secondary-background-color, #f0f2f6); }
+        .custom-table .empty-cell { color: var(--text-color, #999) !important; opacity: 0.5; }
+        .custom-table .today-cell { background-color: rgba(76, 175, 80, 0.15) !important; font-weight: bold; }
+        .custom-table tr:nth-child(even) td:not(.today-cell):not(.lesson-num) { background-color: var(--background-color, #fff); }
+        .custom-table tr:nth-child(odd) td:not(.today-cell):not(.lesson-num) { background-color: var(--secondary-background-color, #f9f9f9); }
+    </style><div class="schedule-wrapper"><table class="custom-table">"""
     
-    # --- ЗАГОЛОВКИ ---
     table_html += "<tr><th>Урок</th>"
     for day_name in st.session_state.schedule.keys():
-        if day_name == today_name:
-            table_html += f"<th class='today-header'>🔥 {day_name}</th>"
-        else:
-            table_html += f"<th>{day_name}</th>"
+        if day_name == today_name: table_html += f"<th class='today-header'>🔥 {day_name}</th>"
+        else: table_html += f"<th>{day_name}</th>"
     table_html += "</tr>"
 
-    # --- ЯЧЕЙКИ С УРОКАМИ ---
     for i in range(max_lessons):
         table_html += "<tr>"
         table_html += f"<td class='lesson-num'>{i+1}</td>"
-        
         for day_name, lessons in st.session_state.schedule.items():
             lesson = lessons[i] if i < len(lessons) else "—"
-            
-            # Определяем класс ячейки
-            cell_class = ""
-            if day_name == today_name and lesson != "—":
-                cell_class = "today-cell"
-            elif lesson == "—":
-                cell_class = "empty-cell"
-            
+            cell_class = "today-cell" if (day_name == today_name and lesson != "—") else ("empty-cell" if lesson == "—" else "")
             table_html += f"<td class='{cell_class}'>{lesson}</td>"
         table_html += "</tr>"
-        
     table_html += "</table></div>"
-    
-    # Выводим нашу красивую таблицу
     st.markdown(table_html, unsafe_allow_html=True)
-    
-    st.divider()
-    total_lessons = sum(len(l) for l in st.session_state.schedule.values())
-    st.info(f"📊 **Статистика:** Всего уроков на неделе: **{total_lessons}**")
 
 # ================= ВКЛАДКА 3 =================
 with tab3:
-    st.subheader("⚙️ Настройка расписания на неделю")
-    edit_day = st.radio("Выберите день для редактирования:", list(st.session_state.schedule.keys()), horizontal=True, key="edit_day")
-    
+    st.subheader("⚙️ Настройка расписания")
+    edit_day = st.radio("День:", list(st.session_state.schedule.keys()), horizontal=True, key="edit_day")
     allowed = [s for s in st.session_state.items_db.keys() if grade in SUBJECT_GRADES.get(s, [])]
     opts = ["— Нет —"] + allowed
-    
     curr_lessons = st.session_state.schedule[edit_day]
     count = st.number_input("Количество уроков:", min_value=0, max_value=12, value=len(curr_lessons), key=f"c_{edit_day}")
     
@@ -368,7 +311,7 @@ with tab3:
     if st.button("💾 Сохранить расписание"):
         st.session_state.schedule[edit_day] = new_sched
         save_user_data()
-        st.success("Расписание сохранено!")
+        st.toast("✅ Расписание сохранено!", icon="🎒")
 
     st.divider()
     st.subheader("🎒 Настройка вещей")
@@ -377,15 +320,165 @@ with tab3:
     if st.button("✏️ Обновить вещи"):
         st.session_state.items_db[subj] = [x.strip() for x in items_str.split(",") if x.strip()]
         save_user_data()
-        st.success("Список вещей обновлен!")
+        st.toast("✅ Вещи обновлены!", icon="📝")
 
 # ================= ВКЛАДКА 4 (ИГРА) =================
 with tab4:
-    st.subheader("🎮 Собери рюкзак (Игра)")
-    try:
-        # Убедитесь, что файл game.html лежит в одной папке с app.py
-        with open("game.html", "r", encoding="utf-8") as f:
-            game_html = f.read()
-        components.html(game_html, height=800)
-    except FileNotFoundError:
-        st.error("Файл game.html не найден. Убедитесь, что он лежит в той же папке, что и app.py")
+    st.subheader("🎮 Тренировка сборки рюкзака")
+    
+    if "game_lives" not in st.session_state:
+        st.session_state.game_lives = 3
+        st.session_state.game_score = 0
+        st.session_state.game_round = 1
+        st.session_state.game_items = []
+        st.session_state.game_needed = []
+        st.session_state.game_collected = []
+        st.session_state.game_finished = False
+
+    def start_new_round():
+        st.session_state.game_needed = []
+        st.session_state.game_collected = []
+        available_days = [d for d, lessons in st.session_state.schedule.items() if lessons]
+        if not available_days: return
+        random_day = random.choice(available_days)
+        day_lessons = st.session_state.schedule[random_day]
+        num_lessons = min(len(day_lessons), st.session_state.game_round + 1)
+        chosen_lessons = random.sample(day_lessons, num_lessons)
+        
+        for lesson in chosen_lessons:
+            items = st.session_state.items_db.get(lesson, ["Тетрадь"])
+            st.session_state.game_needed.append(random.choice(items))
+            
+        st.session_state.game_needed = list(set(st.session_state.game_needed))
+        all_possible_items = [item for items in st.session_state.items_db.values() for item in items]
+        distractors = [item for item in all_possible_items if item not in st.session_state.game_needed]
+        num_distractors = len(st.session_state.game_needed)
+        st.session_state.game_items = st.session_state.game_needed + random.sample(distractors, min(num_distractors, len(distractors)))
+        random.shuffle(st.session_state.game_items)
+
+    if not st.session_state.game_items and not st.session_state.game_finished:
+        start_new_round()
+
+    if not st.session_state.game_finished:
+        col1, col2, col3 = st.columns(3)
+        col1.metric("❤️ Жизни", st.session_state.game_lives)
+        col2.metric("⭐ Очки за игру", st.session_state.game_score)
+        col3.metric("🔥 Уровень", st.session_state.game_round)
+        
+        st.info(f"**Задание:** Собери рюкзак. Найди вещи для этих предметов!")
+        needed_lessons = []
+        for item in st.session_state.game_needed:
+            for lesson, items in st.session_state.items_db.items():
+                if item in items and lesson not in needed_lessons: needed_lessons.append(lesson)
+        st.markdown(" ".join([f"`{l}`" for l in needed_lessons]))
+        st.divider()
+        
+        cols = st.columns(3)
+        for idx, item in enumerate(st.session_state.game_items):
+            if item in st.session_state.game_collected: continue
+            col = cols[idx % 3]
+            if col.button(item, use_container_width=True, key=f"item_{item}"):
+                if item in st.session_state.game_needed:
+                    st.session_state.game_collected.append(item)
+                    st.toast(f"✅ Верно! {item} пригодится.", icon="🎒")
+                    if len(st.session_state.game_collected) == len(st.session_state.game_needed):
+                        st.balloons()
+                        earned = 50 * st.session_state.game_round
+                        st.session_state.game_score += earned
+                        st.session_state.total_score += earned # Начисляем в общий счет
+                        save_user_data() # СОХРАНЯЕМ В ФАЙЛ
+                        st.session_state.game_round += 1
+                        st.session_state.game_items = []
+                        st.rerun()
+                else:
+                    st.session_state.game_lives -= 1
+                    st.toast(f"❌ Ой! {item} в школе не понадобится.", icon="🚫")
+                    if st.session_state.game_lives <= 0: st.session_state.game_finished = True
+                    st.rerun()
+    else:
+        st.error("💀 Игра окончена! Ты потерял все жизни.")
+        st.write(f"Твой итоговый счет: **{st.session_state.game_score}** очков.")
+        if st.button("🔄 Начать заново", type="primary"):
+            st.session_state.game_lives = 3
+            st.session_state.game_score = 0
+            st.session_state.game_round = 1
+            st.session_state.game_items = []
+            st.session_state.game_finished = False
+            st.rerun()
+
+# ================= ВКЛАДКА 5 (МАГАЗИН) =================
+with tab5:
+    st.subheader("🛍️ Магазин наград")
+    st.write(f"У вас на счету: **{st.session_state.total_score}** очков.")
+    
+    col1, col2 = st.columns(2)
+    
+    # ТОВАР 1: Дополнительная жизнь
+    with col1:
+        st.markdown("### ❤️ Доп. жизнь")
+        st.write("Добавляет 1 жизнь в мини-игре. (Действует один раз)")
+        if st.button("Купить за 50 очков", key="buy_life"):
+            if st.session_state.total_score >= 50:
+                st.session_state.total_score -= 50
+                st.session_state.game_lives += 1
+                save_user_data()
+                st.success("Жизнь добавлена! Перейдите в игру.")
+            else:
+                st.error("Недостаточно очков!")
+
+    # ТОВАР 2: Тема Космос
+    with col2:
+        st.markdown("### 🌌 Тема 'Космос'")
+        st.write("Меняет фон приложения на темно-фиолетовый.")
+        if st.session_state.theme == "space":
+            st.success("✅ Уже куплено и активно")
+            if st.button("Вернуть стандартную тему"):
+                st.session_state.theme = "default"
+                save_user_data(); st.rerun()
+        else:
+            if st.button("Купить за 150 очков", key="buy_space"):
+                if st.session_state.total_score >= 150:
+                    st.session_state.total_score -= 150
+                    st.session_state.theme = "space"
+                    save_user_data(); st.rerun()
+                else:
+                    st.error("Недостаточно очков!")
+
+    st.divider()
+    
+    col3, col4 = st.columns(2)
+    
+    # ТОВАР 3: Тема Лес
+    with col3:
+        st.markdown("### 🌿 Тема 'Лес'")
+        st.write("Меняет фон приложения на зеленый.")
+        if st.session_state.theme == "forest":
+            st.success("✅ Уже куплено и активно")
+            if st.button("Вернуть стандартную тему", key="reset_forest"):
+                st.session_state.theme = "default"
+                save_user_data(); st.rerun()
+        else:
+            if st.button("Купить за 150 очков", key="buy_forest"):
+                if st.session_state.total_score >= 150:
+                    st.session_state.total_score -= 150
+                    st.session_state.theme = "forest"
+                    save_user_data(); st.rerun()
+                else:
+                    st.error("Недостаточно очков!")
+
+    with col4:
+        st.markdown("### 🎁 Секретный совет")
+        st.write("Покупает случайный школьный лайфхак.")
+        if st.button("Купить за 10 очков", key="buy_tip"):
+            if st.session_state.total_score >= 10:
+                st.session_state.total_score -= 10
+                save_user_data()
+                tips = [
+                    "Собирайте рюкзак с вечера, чтобы утром не паниковать!",
+                    "Используйте разные цвета тетрадей для разных предметов.",
+                    "Ставьте будильник на 10 минут раньше, чтобы точно не опоздать.",
+                    "Держите в рюкзаке запасную ручку."
+                ]
+                st.toast(random.choice(tips), icon="💡")
+            else:
+                st.error("Недостаточно очков!")
