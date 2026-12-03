@@ -1,5 +1,4 @@
 import streamlit as st
-import streamlit.components.v1 as components
 import requests
 import json
 import os
@@ -8,7 +7,6 @@ import copy
 import urllib.parse
 import datetime
 import random
-from PIL import Image
 
 st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
 
@@ -77,7 +75,7 @@ WEATHER_CODES = {
     95: "Гроза", 96: "Гроза с градом", 99: "Сильная гроза с градом",
 }
 
-# --- ЗАГРУЗКА И СОХРАНЕНИЕ ДАННЫХ ---
+# --- ФУНКЦИИ РАБОТЫ С ДАННЫМИ ---
 def load_user_data():
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
@@ -108,7 +106,7 @@ def save_user_data():
     except Exception as e:
         st.error(f"Не удалось сохранить данные: {e}")
 
-# Инициализация состояния
+# --- ИНИЦИАЛИЗАЦИЯ СОСТОЯНИЯ ---
 if "items_db" not in st.session_state:
     _items, _sched, _score, _theme, _err = load_user_data()
     st.session_state.items_db = _items
@@ -118,30 +116,38 @@ if "items_db" not in st.session_state:
     if _err: st.session_state["load_error"] = _err
 
 # Защита для тех, у кого приложение уже было открыто до обновления кода
-if "theme" not in st.session_state:
-    st.session_state.theme = "default"
-if "total_score" not in st.session_state:
-    st.session_state.total_score = 0
+if "theme" not in st.session_state: st.session_state.theme = "default"
+if "total_score" not in st.session_state: st.session_state.total_score = 0
+
+def get_rank(score):
+    if score < 100: return "🐣 Новичок"
+    if score < 300: return "🎒 Опытный сборщик"
+    if score < 600: return "🚀 Мастер рюкзаков"
+    return "👑 Гуру расписания"
 
 # --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ ---
 if st.session_state.theme == "space":
     st.markdown("""
     <style>
-        .stApp { background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); color: white; }
+        .stApp { background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); }
         [data-testid="stSidebar"] { background: #1a1a2e; }
-        h1, h2, h3, p, span, div { color: #e0e0e0 !important; }
+        h1, h2, h3, p, span, div, label { color: #e0e0e0 !important; }
+        .stButton>button { background-color: #4a4e69; color: white; border: none; }
+        .stButton>button:hover { background-color: #9a8c98; }
     </style>
     """, unsafe_allow_html=True)
 elif st.session_state.theme == "forest":
     st.markdown("""
     <style>
-        .stApp { background: linear-gradient(135deg, #1d976c, #93f9b9); }
+        .stApp { background: linear-gradient(135deg, #d4edda, #c3e6cb); }
         [data-testid="stSidebar"] { background: #2d6a4f; }
-        h1, h2, h3, p, span, div { color: #1b4332 !important; }
+        [data-testid="stSidebar"] h1, [data-testid="stSidebar"] p, [data-testid="stSidebar"] span { color: white !important; }
+        .stButton>button { background-color: #40916c; color: white; border: none; }
+        .stButton>button:hover { background-color: #1b4332; }
     </style>
     """, unsafe_allow_html=True)
 
-# --- ОСТАЛЬНЫЕ ФУНКЦИИ ---
+# --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
 def find_subjects(text: str, grade: int):
     text = text.lower()
     found = []
@@ -161,6 +167,15 @@ def get_weather(city: str):
         if r.ok and "|" in r.text and "Unknown" not in r.text:
             t, d = r.text.strip().split("|", 1)
             return t.strip(), d.strip().capitalize()
+    except: pass
+    try:
+        g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "ru"}, timeout=5).json()
+        if g.get("results"):
+            lat, lon = g["results"][0]["latitude"], g["results"][0]["longitude"]
+            w = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "current": "temperature_2m,weather_code"}, timeout=5).json()
+            cur = w.get("current", {})
+            if cur.get("temperature_2m") is not None:
+                return f"{'+' if cur['temperature_2m'] > 0 else ''}{round(cur['temperature_2m'])}°C", WEATHER_CODES.get(cur.get("weather_code"), "Прогноз")
     except: pass
     return "н/д", "Нет данных"
 
@@ -189,7 +204,7 @@ def process_teacher_message(base_lessons, message: str, grade: int):
             logs.append(f"🎒 Добавлена вещь: **{item_name}**")
     return lessons, added_items, logs
 
-# --- БОКОВАЯ ПАНЕЛЬ ---
+# ================= БОКОВАЯ ПАНЕЛЬ =================
 with st.sidebar:
     if "load_error" in st.session_state:
         st.warning(st.session_state.pop("load_error"))
@@ -198,10 +213,9 @@ with st.sidebar:
     grade = st.selectbox("Параллель (Класс):", options=list(range(1, 12)), index=6)
     class_letter = st.text_input("Буква класса:", value="А").strip()
     
-    # Отображение очков и звания
     st.divider()
     st.metric("🏆 Общие очки", st.session_state.total_score)
-    st.info(f"**Ваше звание:** {get_rank(st.session_state.total_score)}")
+    st.info(f"**Звание:** {get_rank(st.session_state.total_score)}")
 
     st.divider()
     st.header("🌤 Погода")
@@ -212,9 +226,10 @@ with st.sidebar:
 
 st.title("🎒 SmartPack")
 
+# ================= ВКЛАДКИ =================
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🎒 Сбор рюкзака", 
-    "📅 Расписание на неделю", 
+    "📅 Расписание", 
     "⚙️ Настройки",
     "🎮 Мини-игра",
     "🛍️ Магазин"
@@ -223,7 +238,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # ================= ВКЛАДКА 1 =================
 with tab1:
     day = st.radio("📅 Выберите день:", list(st.session_state.schedule.keys()), horizontal=True)
-    teacher_msg = st.text_area("Сообщение от учителя:", placeholder="Вместо алгебры будет химия...")
+    teacher_msg = st.text_area("Сообщение от учителя (если есть):", placeholder="Вместо алгебры будет химия...")
     final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, grade)
 
     if logs:
@@ -413,26 +428,25 @@ with tab5:
     
     col1, col2 = st.columns(2)
     
-    # ТОВАР 1: Дополнительная жизнь
     with col1:
         st.markdown("### ❤️ Доп. жизнь")
-        st.write("Добавляет 1 жизнь в мини-игре. (Действует один раз)")
+        st.write("Добавляет 1 жизнь в мини-игре.")
         if st.button("Купить за 50 очков", key="buy_life"):
             if st.session_state.total_score >= 50:
                 st.session_state.total_score -= 50
                 st.session_state.game_lives += 1
                 save_user_data()
                 st.success("Жизнь добавлена! Перейдите в игру.")
+                st.rerun()
             else:
                 st.error("Недостаточно очков!")
 
-    # ТОВАР 2: Тема Космос
     with col2:
         st.markdown("### 🌌 Тема 'Космос'")
-        st.write("Меняет фон приложения на темно-фиолетовый.")
+        st.write("Меняет фон приложения.")
         if st.session_state.theme == "space":
-            st.success("✅ Уже куплено и активно")
-            if st.button("Вернуть стандартную тему"):
+            st.success("✅ Активно")
+            if st.button("Вернуть стандартную тему", key="reset_space"):
                 st.session_state.theme = "default"
                 save_user_data(); st.rerun()
         else:
@@ -448,12 +462,11 @@ with tab5:
     
     col3, col4 = st.columns(2)
     
-    # ТОВАР 3: Тема Лес
     with col3:
         st.markdown("### 🌿 Тема 'Лес'")
-        st.write("Меняет фон приложения на зеленый.")
+        st.write("Меняет фон приложения.")
         if st.session_state.theme == "forest":
-            st.success("✅ Уже куплено и активно")
+            st.success("✅ Активно")
             if st.button("Вернуть стандартную тему", key="reset_forest"):
                 st.session_state.theme = "default"
                 save_user_data(); st.rerun()
@@ -480,5 +493,6 @@ with tab5:
                     "Держите в рюкзаке запасную ручку."
                 ]
                 st.toast(random.choice(tips), icon="💡")
+                st.rerun()
             else:
                 st.error("Недостаточно очков!")
