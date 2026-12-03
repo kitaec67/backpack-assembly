@@ -5,11 +5,8 @@ import os
 import re
 import copy
 import urllib.parse
-import base64
-from PIL import Image
-from openai import OpenAI
 
-st.set_page_config(page_title="SmartPack AI", page_icon="🎒", layout="centered")
+st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="centered")
 
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_data.json")
 
@@ -97,9 +94,8 @@ def save_user_data():
                 "items_db": st.session_state.items_db,
                 "schedule": st.session_state.schedule
             }, f, ensure_ascii=False, indent=4)
-        return None
     except Exception as e:
-        return str(e)
+        st.error(f"Не удалось сохранить данные: {e}")
 
 if "items_db" not in st.session_state or "schedule" not in st.session_state:
     _items_db, _schedule, _load_err = load_user_data()
@@ -139,81 +135,48 @@ def get_weather(city: str):
     except: pass
     return "н/д", "Нет данных"
 
-# ================= НОВАЯ ФУНКЦИЯ ДЛЯ PROXYAPI =================
-def analyze_schedule_with_gemini(image_bytes, grade, class_letter):
-    # 👇 ВСТАВЬТЕ ВАШ КЛЮЧ ИЗ PROXYAPI ВНУТРЬ КАВЫЧЕК 👇
-    PROXY_API_KEY = "sk-H5RDW3exBOqXPDYwWsZeTgQLL8aByCDB" 
-
-    client = OpenAI(
-        base_url="https://api.proxyapi.ru/v1", # Российский прокси
-        api_key=PROXY_API_KEY,
-    )
-
-    base64_image = base64.b64encode(image_bytes).decode('utf-8')
-
-    prompt = f"""
-    На этом фото школьное расписание.
-    Найди в таблице колонку (или строку) для {grade}{class_letter} класса (или соответствующий профиль).
-    Выпиши названия всех предметов для этого класса в том порядке, в котором они идут сверху вниз.
-    Верни только список предметов в формате JSON, например: {{"lessons": ["Алгебра", "Русский язык", "Физика"]}}
-    """
-
-    try:
-        response = client.chat.completions.create(
-            model="gemini/gemini-1.5-flash", # Модель Gemini через прокси
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
-                    ]
-                }
-            ],
-            response_format={ "type": "json_object" }
-        )
-        
-        result = json.loads(response.choices[0].message.content)
-        return result.get("lessons", [])
-    except Exception as e:
-        raise Exception(f"Ошибка ProxyAPI: {e}")
-
-def ai_process_schedule(base_lessons, message: str, grade: int):
+def process_teacher_message(base_lessons, message: str, grade: int):
+    """Разбор сообщения учителя на лету (без ИИ)"""
     lessons = list(base_lessons)
-    added_items, ai_logs = [], []
-    if not message.strip(): return lessons, added_items, ai_logs
+    added_items, logs = [], []
+    if not message.strip(): return lessons, added_items, logs
 
+    # Разбиваем текст на предложения
     clauses = [c.strip() for c in re.split(r"[.,;!?\n]+", message.lower()) if c.strip()]
 
     for clause in clauses:
+        # Поиск замены: "вместо X будет Y"
         m = re.search(r"вместо\s+(.+?)\s+будет\s+(.+)", clause)
         if m:
             for s in find_subjects(m.group(1), grade):
                 if s in lessons:
                     lessons.remove(s)
-                    ai_logs.append(f"❌ ИИ убрал **{s}** (замена)")
+                    logs.append(f"❌ Убран урок **{s}** (замена)")
             for s in find_subjects(m.group(2), grade):
                 if s not in lessons:
                     lessons.append(s)
-                    ai_logs.append(f"➕ ИИ добавил **{s}** (замена)")
+                    logs.append(f"➕ Добавлен урок **{s}** (замена)")
             continue
+        # Поиск отмены
         if "не будет" in clause or "отмен" in clause:
             for s in find_subjects(clause, grade):
                 if s in lessons:
                     lessons.remove(s)
-                    ai_logs.append(f"❌ ИИ убрал **{s}** (отмена)")
+                    logs.append(f"❌ Убран урок **{s}** (отмена)")
             continue
+        # Просто упоминание предмета
         for s in find_subjects(clause, grade):
             if s not in lessons:
                 lessons.append(s)
-                ai_logs.append(f"➕ ИИ добавил **{s}**")
+                logs.append(f"➕ Добавлен урок **{s}**")
 
-    for keyword, item_name in {"лыж": "Лыжи", "гуаш": "Гуашь", "циркул": "Циркуль", "сменк": "Сменка", "деньг": "Деньги"}.items():
+    # Дополнительные вещи
+    for keyword, item_name in {"лыж": "Лыжи", "гуаш": "Гуашь", "циркул": "Циркуль", "сменк": "Сменка", "деньг": "Деньги", "зонт": "Зонт"}.items():
         if keyword in message.lower():
             added_items.append((item_name, "Сообщение учителя"))
-            ai_logs.append(f"🎒 ИИ добавил вещь: **{item_name}**")
+            logs.append(f"🎒 Добавлена вещь: **{item_name}**")
 
-    return lessons, added_items, ai_logs
+    return lessons, added_items, logs
 
 # --- БОКОВАЯ ПАНЕЛЬ ---
 with st.sidebar:
@@ -222,7 +185,7 @@ with st.sidebar:
 
     st.header("🎓 Профиль ученика")
     grade = st.selectbox("Параллель (Класс):", options=list(range(1, 12)), index=6)
-    class_letter = st.text_input("Буква класса или профиль:", value="А", help="Напишите 'А', 'Б' или 'Технологический'").strip()
+    class_letter = st.text_input("Буква класса:", value="А").strip()
     st.session_state.user_grade = grade
 
     st.divider()
@@ -232,23 +195,27 @@ with st.sidebar:
     st.metric(label=city, value=temp)
     st.caption(desc)
 
-st.title("🎒 SmartPack AI")
+st.title("🎒 SmartPack")
 
-tab1, tab2, tab3 = st.tabs(["🎒 Сбор рюкзака", "📸 Фото расписания", "⚙️ Настроить"])
+# Теперь всего две вкладки: Сбор и Настройки
+tab1, tab2 = st.tabs(["🎒 Сбор рюкзака", "⚙️ Настройки"])
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
     day = st.selectbox("📅 День недели:", list(st.session_state.schedule.keys()))
-    teacher_msg = st.text_area("Сообщение от учителя (замены):", placeholder="Вместо алгебры будет химия, принести циркуль.")
     
-    final_lessons, extra_items, logs = ai_process_schedule(st.session_state.schedule[day], teacher_msg, grade)
+    st.subheader("🤖 Корректировка по тексту")
+    teacher_msg = st.text_area("Вставьте сообщение от учителя:", placeholder="Вместо алгебры будет химия, принести циркуль.")
+    
+    final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, grade)
 
     if logs:
-        with st.expander("🧠 Лог ИИ", expanded=True):
+        with st.expander("🧠 Лог изменений", expanded=True):
             for log in logs: st.write(log)
 
-    st.info(f"**Уроки:** {', '.join(final_lessons) if final_lessons else 'Нет уроков'}")
+    st.info(f"**Уроки на {day.lower()}:** {', '.join(final_lessons) if final_lessons else 'Нет уроков'}")
 
+    # Сбор вещей
     all_items, added_names = [], set()
     for lesson in final_lessons:
         for item in st.session_state.items_db.get(lesson, []):
@@ -260,6 +227,7 @@ with tab1:
             all_items.append((item, source))
             added_names.add(item)
 
+    # Погодные советы
     desc_l = desc.lower()
     if any(w in desc_l for w in ("дожд", "ливень", "морось")): all_items.append(("Зонт", "Погода"))
     if temp and temp.startswith("-") and int(re.search(r"-?\d+", temp).group()) <= -15:
@@ -277,53 +245,10 @@ with tab1:
 
     st.progress(checked / len(all_items) if all_items else 0.0, text=f"Собрано {checked} из {len(all_items)}")
 
-# ================= ВКЛАДКА 2 (ProxyAPI Vision) =================
+# ================= ВКЛАДКА 2 =================
 with tab2:
-    st.subheader("📸 Умное распознавание расписания")
-    st.info("🤖 ИИ сам найдет вашу колонку в таблице. Просто загрузите общее фото расписания!")
-
-    target_day = st.selectbox("На какой день сохранить?", list(st.session_state.schedule.keys()), key="ocr_day")
-    uploaded_file = st.file_uploader("Выберите изображение", type=["jpg", "png", "jpeg"])
-
-    if uploaded_file is not None:
-        image = Image.open(uploaded_file)
-        st.image(image, caption="Загруженное фото", use_container_width=True)
-
-        if st.button(f"🔍 Найти уроки для {grade}{class_letter}"):
-            with st.spinner("ИИ анализирует таблицу и ищет ваш класс..."):
-                try:
-                    img_rgb = image.convert("RGB")
-                    img_rgb.thumbnail((1500, 1500))
-                    from io import BytesIO
-                    buf = BytesIO()
-                    img_rgb.save(buf, format="JPEG", quality=85)
-                    img_bytes = buf.getvalue()
-
-                    found_lessons = analyze_schedule_with_gemini(img_bytes, grade, class_letter)
-                    
-                    valid_lessons = []
-                    for lesson in found_lessons:
-                        matched = find_subjects(lesson, grade)
-                        if matched:
-                            valid_lessons.extend(matched)
-                        else:
-                            st.warning(f"ИИ нашел предмет '{lesson}', но его нет в базе вещей. Он будет пропущен.")
-                    
-                    valid_lessons = list(dict.fromkeys(valid_lessons))
-
-                    if valid_lessons:
-                        st.session_state.schedule[target_day] = valid_lessons
-                        save_user_data()
-                        st.success(f"✅ Успешно распознано для {grade}{class_letter}: **{', '.join(valid_lessons)}**")
-                    else:
-                        st.warning(f"ИИ не смог найти предметы для {grade}{class_letter}. Проверьте, есть ли этот класс на фото.")
-                except Exception as e:
-                    st.error(f"Ошибка: {e}")
-
-# ================= ВКЛАДКА 3 =================
-with tab3:
-    st.subheader("⚙️ Ручная настройка")
-    edit_day = st.selectbox("День:", list(st.session_state.schedule.keys()), key="edit_day")
+    st.subheader("⚙️ Настройка расписания на неделю")
+    edit_day = st.selectbox("Выберите день для редактирования:", list(st.session_state.schedule.keys()), key="edit_day")
     
     allowed = [s for s in st.session_state.items_db.keys() if grade in SUBJECT_GRADES.get(s, [])]
     opts = ["— Нет —"] + allowed
@@ -338,10 +263,10 @@ with tab3:
         ch = st.selectbox(f"{i+1}-й урок:", options=opts, index=d_idx, key=f"sl_{edit_day}_{i}")
         if ch != "— Нет —": new_sched.append(ch)
         
-    if st.button("💾 Сохранить"):
+    if st.button("💾 Сохранить расписание"):
         st.session_state.schedule[edit_day] = new_sched
         save_user_data()
-        st.success("Сохранено!")
+        st.success("Расписание сохранено!")
 
     st.divider()
     st.subheader("🎒 Настройка вещей")
@@ -350,4 +275,4 @@ with tab3:
     if st.button("✏️ Обновить вещи"):
         st.session_state.items_db[subj] = [x.strip() for x in items_str.split(",") if x.strip()]
         save_user_data()
-        st.success("Вещи обновлены!")
+        st.success("Список вещей обновлен!")
