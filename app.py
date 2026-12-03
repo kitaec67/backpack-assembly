@@ -125,23 +125,31 @@ def get_rank(score):
     if score < 600: return "🚀 Мастер рюкзаков"
     return "👑 Гуру расписания"
 
-# --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ ---
+# --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ (ИСПРАВЛЕНО) ---
 if st.session_state.theme == "space":
+    # color-scheme: dark заставляет браузер перекрасить кнопки и поля ввода в темный цвет
     st.markdown("""
     <style>
-        .stApp { background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); }
-        [data-testid="stSidebar"] { background: #1a1a2e; }
-        h1, h2, h3, p, span, div, label { color: #e0e0e0 !important; }
-        .stButton>button { background-color: #4a4e69; color: white; border: none; }
-        .stButton>button:hover { background-color: #9a8c98; }
+        .stApp { 
+            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); 
+            color-scheme: dark;
+        }
+        [data-testid="stSidebar"] { background-color: #1a1a2e; }
+        /* Красим только текст, не трогая кнопки и фоны */
+        .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp label { color: #e0e0e0 !important; }
+        [data-testid="stMetricValue"] { color: #ffffff !important; }
+        [data-testid="stMetricLabel"] { color: #cccccc !important; }
     </style>
     """, unsafe_allow_html=True)
 elif st.session_state.theme == "forest":
     st.markdown("""
     <style>
-        .stApp { background: linear-gradient(135deg, #d4edda, #c3e6cb); }
-        [data-testid="stSidebar"] { background: #2d6a4f; }
-        [data-testid="stSidebar"] h1, [data-testid="stSidebar"] p, [data-testid="stSidebar"] span { color: white !important; }
+        .stApp { 
+            background: linear-gradient(135deg, #d4edda, #c3e6cb); 
+            color-scheme: light;
+        }
+        [data-testid="stSidebar"] { background-color: #2d6a4f; }
+        [data-testid="stSidebar"] p, [data-testid="stSidebar"] h1 { color: #ffffff !important; }
         .stButton>button { background-color: #40916c; color: white; border: none; }
         .stButton>button:hover { background-color: #1b4332; }
     </style>
@@ -337,7 +345,7 @@ with tab3:
         save_user_data()
         st.toast("✅ Вещи обновлены!", icon="📝")
 
-# ================= ВКЛАДКА 4 (ИГРА) =================
+# ================= ВКЛАДКА 4 (ИГРА - ИСПРАВЛЕНО) =================
 with tab4:
     st.subheader("🎮 Тренировка сборки рюкзака")
     
@@ -388,9 +396,11 @@ with tab4:
         st.markdown(" ".join([f"`{l}`" for l in needed_lessons]))
         st.divider()
         
+        # Фильтруем оставшиеся вещи ДО создания колонок, чтобы не было пустых мест
+        remaining_items = [i for i in st.session_state.game_items if i not in st.session_state.game_collected]
         cols = st.columns(3)
-        for idx, item in enumerate(st.session_state.game_items):
-            if item in st.session_state.game_collected: continue
+        
+        for idx, item in enumerate(remaining_items):
             col = cols[idx % 3]
             if col.button(item, use_container_width=True, key=f"item_{item}"):
                 if item in st.session_state.game_needed:
@@ -400,14 +410,21 @@ with tab4:
                         st.balloons()
                         earned = 50 * st.session_state.game_round
                         st.session_state.game_score += earned
-                        st.session_state.total_score += earned # Начисляем в общий счет
-                        save_user_data() # СОХРАНЯЕМ В ФАЙЛ
+                        st.session_state.total_score += earned 
+                        save_user_data() 
                         st.session_state.game_round += 1
                         st.session_state.game_items = []
                         st.rerun()
                 else:
                     st.session_state.game_lives -= 1
-                    st.toast(f"❌ Ой! {item} в школе не понадобится.", icon="🚫")
+                    # НОВОЕ: Подсказка, для какого предмета нужна эта вещь
+                    wrong_subject = "другого класса"
+                    for sub, items in st.session_state.items_db.items():
+                        if item in items:
+                            wrong_subject = sub
+                            break
+                    st.toast(f"❌ Ой! {item} нужна для '{wrong_subject}', а не для этих уроков.", icon="🚫")
+                    
                     if st.session_state.game_lives <= 0: st.session_state.game_finished = True
                     st.rerun()
     else:
