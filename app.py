@@ -5,6 +5,7 @@ import os
 import re
 import copy
 import urllib.parse
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="centered")
 
@@ -198,7 +199,7 @@ with st.sidebar:
 st.title("🎒 SmartPack")
 
 # Теперь всего две вкладки: Сбор и Настройки
-tab1, tab2 = st.tabs(["🎒 Сбор рюкзака", "⚙️ Настройки"])
+tab1, tab2, tab3 = st.tabs(["🎒 Сбор рюкзака", "⚙️ Настройки", "🎮 Мини-игра"])
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
@@ -276,3 +277,12 @@ with tab2:
         st.session_state.items_db[subj] = [x.strip() for x in items_str.split(",") if x.strip()]
         save_user_data()
         st.success("Список вещей обновлен!")
+# ================= ВКЛАДКА 3 (Игра) =================
+with tab3:
+    st.subheader("🎮 Собери рюкзак (Игра)")
+    try:
+        with open("game.html", "r", encoding="utf-8") as f:
+            game_html = f.read()
+        components.html(game_html, height=800)
+    except FileNotFoundError:
+        st.error("Файл game.html не найден. Убедитесь, что он лежит в той же папке, что и app.py")
