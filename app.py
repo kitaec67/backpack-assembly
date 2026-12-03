@@ -117,11 +117,11 @@ if "items_db" not in st.session_state:
     st.session_state.theme = _theme
     if _err: st.session_state["load_error"] = _err
 
-def get_rank(score):
-    if score < 100: return "🐣 Новичок"
-    if score < 300: return "🎒 Опытный сборщик"
-    if score < 600: return "🚀 Мастер рюкзаков"
-    return "👑 Гуру расписания"
+# Защита для тех, у кого приложение уже было открыто до обновления кода
+if "theme" not in st.session_state:
+    st.session_state.theme = "default"
+if "total_score" not in st.session_state:
+    st.session_state.total_score = 0
 
 # --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ ---
 if st.session_state.theme == "space":
