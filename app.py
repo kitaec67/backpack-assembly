@@ -80,8 +80,11 @@ def load_user_data():
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
     total_score = 0
-    theme = "default"
+    active_theme = "default"
+    unlocked_themes = ["default"]
+    max_lives = 3
     err = None
+    
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -89,10 +92,12 @@ def load_user_data():
             items.update(data.get("items_db", {}))
             sched = data.get("schedule", sched)
             total_score = data.get("total_score", 0)
-            theme = data.get("theme", "default")
+            active_theme = data.get("active_theme", "default")
+            unlocked_themes = data.get("unlocked_themes", ["default"])
+            max_lives = data.get("max_lives", 3)
         except Exception as e:
             err = f"Ошибка загрузки: {e}"
-    return items, sched, total_score, theme, err
+    return items, sched, total_score, active_theme, unlocked_themes, max_lives, err
 
 def save_user_data():
     try:
@@ -101,22 +106,28 @@ def save_user_data():
                 "items_db": st.session_state.items_db,
                 "schedule": st.session_state.schedule,
                 "total_score": st.session_state.total_score,
-                "theme": st.session_state.theme
+                "active_theme": st.session_state.active_theme,
+                "unlocked_themes": st.session_state.unlocked_themes,
+                "max_lives": st.session_state.max_lives
             }, f, ensure_ascii=False, indent=4)
     except Exception as e:
         st.error(f"Не удалось сохранить данные: {e}")
 
 # --- ИНИЦИАЛИЗАЦИЯ СОСТОЯНИЯ ---
 if "items_db" not in st.session_state:
-    _items, _sched, _score, _theme, _err = load_user_data()
+    _items, _sched, _score, _active_theme, _unlocked, _max_lives, _err = load_user_data()
     st.session_state.items_db = _items
     st.session_state.schedule = _sched
     st.session_state.total_score = _score
-    st.session_state.theme = _theme
+    st.session_state.active_theme = _active_theme
+    st.session_state.unlocked_themes = _unlocked
+    st.session_state.max_lives = _max_lives
     if _err: st.session_state["load_error"] = _err
 
 # Защита для тех, у кого приложение уже было открыто до обновления кода
-if "theme" not in st.session_state: st.session_state.theme = "default"
+if "active_theme" not in st.session_state: st.session_state.active_theme = "default"
+if "unlocked_themes" not in st.session_state: st.session_state.unlocked_themes = ["default"]
+if "max_lives" not in st.session_state: st.session_state.max_lives = 3
 if "total_score" not in st.session_state: st.session_state.total_score = 0
 
 def get_rank(score):
@@ -125,29 +136,21 @@ def get_rank(score):
     if score < 600: return "🚀 Мастер рюкзаков"
     return "👑 Гуру расписания"
 
-# --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ (ИСПРАВЛЕНО) ---
-if st.session_state.theme == "space":
-    # color-scheme: dark заставляет браузер перекрасить кнопки и поля ввода в темный цвет
+# --- ПРИМЕНЕНИЕ ТЕМ ОФОРМЛЕНИЯ ---
+if st.session_state.active_theme == "space":
     st.markdown("""
     <style>
-        .stApp { 
-            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); 
-            color-scheme: dark;
-        }
+        .stApp { background: linear-gradient(135deg, #0f0c29, #302b63, #24243e); color-scheme: dark; }
         [data-testid="stSidebar"] { background-color: #1a1a2e; }
-        /* Красим только текст, не трогая кнопки и фоны */
         .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp label { color: #e0e0e0 !important; }
         [data-testid="stMetricValue"] { color: #ffffff !important; }
         [data-testid="stMetricLabel"] { color: #cccccc !important; }
     </style>
     """, unsafe_allow_html=True)
-elif st.session_state.theme == "forest":
+elif st.session_state.active_theme == "forest":
     st.markdown("""
     <style>
-        .stApp { 
-            background: linear-gradient(135deg, #d4edda, #c3e6cb); 
-            color-scheme: light;
-        }
+        .stApp { background: linear-gradient(135deg, #d4edda, #c3e6cb); color-scheme: light; }
         [data-testid="stSidebar"] { background-color: #2d6a4f; }
         [data-testid="stSidebar"] p, [data-testid="stSidebar"] h1 { color: #ffffff !important; }
         .stButton>button { background-color: #40916c; color: white; border: none; }
@@ -345,12 +348,13 @@ with tab3:
         save_user_data()
         st.toast("✅ Вещи обновлены!", icon="📝")
 
-# ================= ВКЛАДКА 4 (ИГРА - ИСПРАВЛЕНО) =================
+# ================= ВКЛАДКА 4 (ИГРА) =================
 with tab4:
     st.subheader("🎮 Тренировка сборки рюкзака")
     
+    # Инициализация игры использует МАКСИМАЛЬНОЕ количество жизней
     if "game_lives" not in st.session_state:
-        st.session_state.game_lives = 3
+        st.session_state.game_lives = st.session_state.max_lives
         st.session_state.game_score = 0
         st.session_state.game_round = 1
         st.session_state.game_items = []
@@ -384,7 +388,7 @@ with tab4:
 
     if not st.session_state.game_finished:
         col1, col2, col3 = st.columns(3)
-        col1.metric("❤️ Жизни", st.session_state.game_lives)
+        col1.metric("❤️ Жизни", f"{st.session_state.game_lives} / {st.session_state.max_lives}")
         col2.metric("⭐ Очки за игру", st.session_state.game_score)
         col3.metric("🔥 Уровень", st.session_state.game_round)
         
@@ -396,7 +400,6 @@ with tab4:
         st.markdown(" ".join([f"`{l}`" for l in needed_lessons]))
         st.divider()
         
-        # Фильтруем оставшиеся вещи ДО создания колонок, чтобы не было пустых мест
         remaining_items = [i for i in st.session_state.game_items if i not in st.session_state.game_collected]
         cols = st.columns(3)
         
@@ -417,7 +420,6 @@ with tab4:
                         st.rerun()
                 else:
                     st.session_state.game_lives -= 1
-                    # НОВОЕ: Подсказка, для какого предмета нужна эта вещь
                     wrong_subject = "другого класса"
                     for sub, items in st.session_state.items_db.items():
                         if item in items:
@@ -431,7 +433,7 @@ with tab4:
         st.error("💀 Игра окончена! Ты потерял все жизни.")
         st.write(f"Твой итоговый счет: **{st.session_state.game_score}** очков.")
         if st.button("🔄 Начать заново", type="primary"):
-            st.session_state.game_lives = 3
+            st.session_state.game_lives = st.session_state.max_lives
             st.session_state.game_score = 0
             st.session_state.game_round = 1
             st.session_state.game_items = []
@@ -445,35 +447,44 @@ with tab5:
     
     col1, col2 = st.columns(2)
     
+    # УЛУЧШЕНИЕ: Постоянное увеличение жизней
     with col1:
-        st.markdown("### ❤️ Доп. жизнь")
-        st.write("Добавляет 1 жизнь в мини-игре.")
+        st.markdown("### ❤️ Увеличить запас жизней")
+        st.write(f"Увеличивает максимальный запас жизней на 1. Сейчас: **{st.session_state.max_lives}**")
         if st.button("Купить за 50 очков", key="buy_life"):
             if st.session_state.total_score >= 50:
                 st.session_state.total_score -= 50
-                st.session_state.game_lives += 1
+                st.session_state.max_lives += 1
+                st.session_state.game_lives = st.session_state.max_lives # Сразу даем новую жизнь
                 save_user_data()
-                st.success("Жизнь добавлена! Перейдите в игру.")
+                st.success("Максимальный запас жизней увеличен!")
                 st.rerun()
             else:
                 st.error("Недостаточно очков!")
 
+    # ТЕМА: Покупается один раз, потом переключается бесплатно
     with col2:
         st.markdown("### 🌌 Тема 'Космос'")
-        st.write("Меняет фон приложения.")
-        if st.session_state.theme == "space":
-            st.success("✅ Активно")
-            if st.button("Вернуть стандартную тему", key="reset_space"):
-                st.session_state.theme = "default"
-                save_user_data(); st.rerun()
-        else:
+        if "space" not in st.session_state.unlocked_themes:
             if st.button("Купить за 150 очков", key="buy_space"):
                 if st.session_state.total_score >= 150:
                     st.session_state.total_score -= 150
-                    st.session_state.theme = "space"
+                    st.session_state.unlocked_themes.append("space")
+                    st.session_state.active_theme = "space"
                     save_user_data(); st.rerun()
                 else:
                     st.error("Недостаточно очков!")
+        else:
+            if st.session_state.active_theme == "space":
+                st.success("✅ Активно")
+                if st.button("Выключить тему", key="disable_space"):
+                    st.session_state.active_theme = "default"
+                    save_user_data(); st.rerun()
+            else:
+                st.info("✅ Куплено")
+                if st.button("Включить тему", key="enable_space"):
+                    st.session_state.active_theme = "space"
+                    save_user_data(); st.rerun()
 
     st.divider()
     
@@ -481,20 +492,26 @@ with tab5:
     
     with col3:
         st.markdown("### 🌿 Тема 'Лес'")
-        st.write("Меняет фон приложения.")
-        if st.session_state.theme == "forest":
-            st.success("✅ Активно")
-            if st.button("Вернуть стандартную тему", key="reset_forest"):
-                st.session_state.theme = "default"
-                save_user_data(); st.rerun()
-        else:
+        if "forest" not in st.session_state.unlocked_themes:
             if st.button("Купить за 150 очков", key="buy_forest"):
                 if st.session_state.total_score >= 150:
                     st.session_state.total_score -= 150
-                    st.session_state.theme = "forest"
+                    st.session_state.unlocked_themes.append("forest")
+                    st.session_state.active_theme = "forest"
                     save_user_data(); st.rerun()
                 else:
                     st.error("Недостаточно очков!")
+        else:
+            if st.session_state.active_theme == "forest":
+                st.success("✅ Активно")
+                if st.button("Выключить тему", key="disable_forest"):
+                    st.session_state.active_theme = "default"
+                    save_user_data(); st.rerun()
+            else:
+                st.info("✅ Куплено")
+                if st.button("Включить тему", key="enable_forest"):
+                    st.session_state.active_theme = "forest"
+                    save_user_data(); st.rerun()
 
     with col4:
         st.markdown("### 🎁 Секретный совет")
