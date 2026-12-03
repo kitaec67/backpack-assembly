@@ -1,13 +1,15 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import requests
 import json
 import os
 import re
 import copy
 import urllib.parse
-import streamlit.components.v1 as components
+import datetime
+from PIL import Image
 
-st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="centered")
+st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
 
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_data.json")
 
@@ -137,16 +139,13 @@ def get_weather(city: str):
     return "н/д", "Нет данных"
 
 def process_teacher_message(base_lessons, message: str, grade: int):
-    """Разбор сообщения учителя на лету (без ИИ)"""
     lessons = list(base_lessons)
     added_items, logs = [], []
     if not message.strip(): return lessons, added_items, logs
 
-    # Разбиваем текст на предложения
     clauses = [c.strip() for c in re.split(r"[.,;!?\n]+", message.lower()) if c.strip()]
 
     for clause in clauses:
-        # Поиск замены: "вместо X будет Y"
         m = re.search(r"вместо\s+(.+?)\s+будет\s+(.+)", clause)
         if m:
             for s in find_subjects(m.group(1), grade):
@@ -158,20 +157,17 @@ def process_teacher_message(base_lessons, message: str, grade: int):
                     lessons.append(s)
                     logs.append(f"➕ Добавлен урок **{s}** (замена)")
             continue
-        # Поиск отмены
         if "не будет" in clause or "отмен" in clause:
             for s in find_subjects(clause, grade):
                 if s in lessons:
                     lessons.remove(s)
                     logs.append(f"❌ Убран урок **{s}** (отмена)")
             continue
-        # Просто упоминание предмета
         for s in find_subjects(clause, grade):
             if s not in lessons:
                 lessons.append(s)
                 logs.append(f"➕ Добавлен урок **{s}**")
 
-    # Дополнительные вещи
     for keyword, item_name in {"лыж": "Лыжи", "гуаш": "Гуашь", "циркул": "Циркуль", "сменк": "Сменка", "деньг": "Деньги", "зонт": "Зонт"}.items():
         if keyword in message.lower():
             added_items.append((item_name, "Сообщение учителя"))
@@ -198,15 +194,20 @@ with st.sidebar:
 
 st.title("🎒 SmartPack")
 
-# Теперь всего две вкладки: Сбор и Настройки
-tab1, tab2, tab3 = st.tabs(["🎒 Сбор рюкзака", "⚙️ Настройки", "🎮 Мини-игра"])
+# Делаем 4 вкладки
+tab1, tab2, tab3, tab4 = st.tabs([
+    "🎒 Сбор рюкзака", 
+    "📅 Расписание на неделю", 
+    "⚙️ Настройки",
+    "🎮 Мини-игра"
+])
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
-    day = st.radio("📅 День недели:", list(st.session_state.schedule.keys()), horizontal=True)
+    day = st.radio("📅 Выберите день:", list(st.session_state.schedule.keys()), horizontal=True)
     
     st.subheader("🤖 Корректировка по тексту")
-    teacher_msg = st.text_area("Вставьте сообщение от учителя:", placeholder="Вместо алгебры будет химия, принести циркуль.")
+    teacher_msg = st.text_area("Вставьте сообщение от учителя (если есть):", placeholder="Вместо алгебры будет химия, принести циркуль.")
     
     final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, grade)
 
@@ -216,7 +217,6 @@ with tab1:
 
     st.info(f"**Уроки на {day.lower()}:** {', '.join(final_lessons) if final_lessons else 'Нет уроков'}")
 
-    # Сбор вещей
     all_items, added_names = [], set()
     for lesson in final_lessons:
         for item in st.session_state.items_db.get(lesson, []):
@@ -228,7 +228,6 @@ with tab1:
             all_items.append((item, source))
             added_names.add(item)
 
-    # Погодные советы
     desc_l = desc.lower()
     if any(w in desc_l for w in ("дожд", "ливень", "морось")): all_items.append(("Зонт", "Погода"))
     if temp and temp.startswith("-") and int(re.search(r"-?\d+", temp).group()) <= -15:
@@ -246,10 +245,61 @@ with tab1:
 
     st.progress(checked / len(all_items) if all_items else 0.0, text=f"Собрано {checked} из {len(all_items)}")
 
-# ================= ВКЛАДКА 2 =================
+# ================= ВКЛАДКА 2 (РАСПИСАНИЕ НА НЕДЕЛЮ) =================
 with tab2:
+    st.subheader("📅 Ваше расписание на неделю")
+    
+    # Определяем текущий день недели
+    days_ru = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
+    today_idx = datetime.datetime.now().weekday()
+    today_name = days_ru[today_idx]
+
+    # Собираем таблицу
+    max_lessons = max([len(l) for l in st.session_state.schedule.values()] + [0])
+    
+    # Формируем красивую таблицу
+    table_html = "<table style='width:100%; border-collapse: collapse; text-align: center; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.1);'>"
+    
+    # Заголовки (Дни недели)
+    table_html += "<tr style='background-color: #00796b; color: white;'>"
+    table_html += "<th style='padding: 10px; border: 1px solid #ddd;'>Урок</th>"
+    
+    for day_name in st.session_state.schedule.keys():
+        # Подсвечиваем сегодняшний день
+        if day_name == today_name:
+            table_html += f"<th style='padding: 10px; border: 1px solid #ddd; background-color: #4caf50;'>🔥 {day_name}</th>"
+        else:
+            table_html += f"<th style='padding: 10px; border: 1px solid #ddd;'>{day_name}</th>"
+    table_html += "</tr>"
+
+    # Строки (Уроки)
+    for i in range(max_lessons):
+        table_html += "<tr style='border-bottom: 1px solid #eee;'>"
+        table_html += f"<td style='padding: 10px; font-weight: bold; background-color: #f5f5f5; border: 1px solid #ddd;'>{i+1}</td>"
+        
+        for day_name, lessons in st.session_state.schedule.items():
+            lesson = lessons[i] if i < len(lessons) else "—"
+            cell_style = "padding: 10px; border: 1px solid #ddd;"
+            # Подсветка ячеек сегодняшнего дня
+            if day_name == today_name and lesson != "—":
+                cell_style += " background-color: #e8f5e9;"
+            
+            table_html += f"<td style='{cell_style}'>{lesson}</td>"
+        table_html += "</tr>"
+        
+    table_html += "</table>"
+    
+    # Выводим таблицу
+    st.markdown(table_html, unsafe_allow_html=True)
+    
+    st.divider()
+    total_lessons = sum(len(l) for l in st.session_state.schedule.values())
+    st.info(f"📊 **Статистика:** Всего уроков на неделе: **{total_lessons}**")
+
+# ================= ВКЛАДКА 3 =================
+with tab3:
     st.subheader("⚙️ Настройка расписания на неделю")
-    edit_day = st.selectbox("Выберите день для редактирования:", list(st.session_state.schedule.keys()), key="edit_day")
+    edit_day = st.radio("Выберите день для редактирования:", list(st.session_state.schedule.keys()), horizontal=True, key="edit_day")
     
     allowed = [s for s in st.session_state.items_db.keys() if grade in SUBJECT_GRADES.get(s, [])]
     opts = ["— Нет —"] + allowed
@@ -277,10 +327,12 @@ with tab2:
         st.session_state.items_db[subj] = [x.strip() for x in items_str.split(",") if x.strip()]
         save_user_data()
         st.success("Список вещей обновлен!")
-# ================= ВКЛАДКА 3 (Игра) =================
-with tab3:
+
+# ================= ВКЛАДКА 4 (ИГРА) =================
+with tab4:
     st.subheader("🎮 Собери рюкзак (Игра)")
     try:
+        # Убедитесь, что файл game.html лежит в одной папке с app.py
         with open("game.html", "r", encoding="utf-8") as f:
             game_html = f.read()
         components.html(game_html, height=800)
