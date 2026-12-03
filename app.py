@@ -124,7 +124,6 @@ if "items_db" not in st.session_state:
     st.session_state.max_lives = _max_lives
     if _err: st.session_state["load_error"] = _err
 
-# Защита для тех, у кого приложение уже было открыто до обновления кода
 if "active_theme" not in st.session_state: st.session_state.active_theme = "default"
 if "unlocked_themes" not in st.session_state: st.session_state.unlocked_themes = ["default"]
 if "max_lives" not in st.session_state: st.session_state.max_lives = 3
@@ -352,7 +351,6 @@ with tab3:
 with tab4:
     st.subheader("🎮 Тренировка сборки рюкзака")
     
-    # Инициализация игры использует МАКСИМАЛЬНОЕ количество жизней
     if "game_lives" not in st.session_state:
         st.session_state.game_lives = st.session_state.max_lives
         st.session_state.game_score = 0
@@ -368,19 +366,28 @@ with tab4:
         available_days = [d for d, lessons in st.session_state.schedule.items() if lessons]
         if not available_days: return
         random_day = random.choice(available_days)
-        day_lessons = st.session_state.schedule[random_day]
-        num_lessons = min(len(day_lessons), st.session_state.game_round + 1)
+        day_lessons = list(set(st.session_state.schedule[random_day])) # Убираем дубликаты уроков
+        
+        # ОГРАНИЧЕНИЕ: максимум 4 урока (2 + уровень, но не больше 4)
+        num_lessons = min(len(day_lessons), st.session_state.game_round + 1, 4)
         chosen_lessons = random.sample(day_lessons, num_lessons)
         
         for lesson in chosen_lessons:
             items = st.session_state.items_db.get(lesson, ["Тетрадь"])
             st.session_state.game_needed.append(random.choice(items))
             
+        # ИСПРАВЛЕНИЕ ОШИБКИ: Убираем дубликаты нужных предметов
         st.session_state.game_needed = list(set(st.session_state.game_needed))
-        all_possible_items = [item for items in st.session_state.items_db.values() for item in items]
+        
+        # Собираем все уникальные предметы из базы для дистракторов
+        all_possible_items = list(set([item for items in st.session_state.items_db.values() for item in items]))
         distractors = [item for item in all_possible_items if item not in st.session_state.game_needed]
+        
         num_distractors = len(st.session_state.game_needed)
-        st.session_state.game_items = st.session_state.game_needed + random.sample(distractors, min(num_distractors, len(distractors)))
+        picked_distractors = random.sample(distractors, min(num_distractors, len(distractors)))
+        
+        # Объединяем и убираем дубликаты на всякий случай
+        st.session_state.game_items = list(set(st.session_state.game_needed + picked_distractors))
         random.shuffle(st.session_state.game_items)
 
     if not st.session_state.game_items and not st.session_state.game_finished:
@@ -405,7 +412,8 @@ with tab4:
         
         for idx, item in enumerate(remaining_items):
             col = cols[idx % 3]
-            if col.button(item, use_container_width=True, key=f"item_{item}"):
+            # ИСПРАВЛЕНИЕ ОШИБКИ: добавляем idx в key, чтобы кнопки были уникальными
+            if col.button(item, use_container_width=True, key=f"game_btn_{idx}_{item}"):
                 if item in st.session_state.game_needed:
                     st.session_state.game_collected.append(item)
                     st.toast(f"✅ Верно! {item} пригодится.", icon="🎒")
@@ -447,7 +455,6 @@ with tab5:
     
     col1, col2 = st.columns(2)
     
-    # УЛУЧШЕНИЕ: Постоянное увеличение жизней
     with col1:
         st.markdown("### ❤️ Увеличить запас жизней")
         st.write(f"Увеличивает максимальный запас жизней на 1. Сейчас: **{st.session_state.max_lives}**")
@@ -455,14 +462,13 @@ with tab5:
             if st.session_state.total_score >= 50:
                 st.session_state.total_score -= 50
                 st.session_state.max_lives += 1
-                st.session_state.game_lives = st.session_state.max_lives # Сразу даем новую жизнь
+                st.session_state.game_lives = st.session_state.max_lives
                 save_user_data()
                 st.success("Максимальный запас жизней увеличен!")
                 st.rerun()
             else:
                 st.error("Недостаточно очков!")
 
-    # ТЕМА: Покупается один раз, потом переключается бесплатно
     with col2:
         st.markdown("### 🌌 Тема 'Космос'")
         if "space" not in st.session_state.unlocked_themes:
@@ -520,11 +526,23 @@ with tab5:
             if st.session_state.total_score >= 10:
                 st.session_state.total_score -= 10
                 save_user_data()
+                # ОГРОМНЫЙ СПИСОК СОВЕТОВ
                 tips = [
                     "Собирайте рюкзак с вечера, чтобы утром не паниковать!",
-                    "Используйте разные цвета тетрадей для разных предметов.",
+                    "Используйте разные цвета тетрадей для разных предметов — так их легче искать.",
                     "Ставьте будильник на 10 минут раньше, чтобы точно не опоздать.",
-                    "Держите в рюкзаке запасную ручку."
+                    "Держите в рюкзаке запасную ручку и карандаш. Они всегда теряются в самый нужный момент!",
+                    "Сложите тяжелые учебники ближе к спине — так носить рюкзак легче.",
+                    "Заведите отдельную папку для распечаток и контрольных работ.",
+                    "Утром выпейте стакан воды — это помогает мозгу быстрее проснуться.",
+                    "Если не можете решить задачу, отложите её на 10 минут и вернитесь с новыми силами.",
+                    "Используйте стикеры, чтобы не забыть сделать важное задание.",
+                    "Перед сном повторите материал, который учили днем — так он запомнится лучше.",
+                    "Держите в пенале точилку и ластик. Мелочи, а спасают на контрольных.",
+                    "Не пытайтесь выучить всё за одну ночь. Лучше по 15 минут каждый день.",
+                    "Складывайте спортивную форму в отдельный мешок, чтобы она не пачкала учебники.",
+                    "Найдите себе учебную цель на неделю. Это мотивирует!",
+                    "Если вы устали, сделайте 5-минутную разминку, а потом возвращайтесь к урокам."
                 ]
                 st.toast(random.choice(tips), icon="💡")
                 st.rerun()
