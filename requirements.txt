@@ -1,4 +1,2 @@
 streamlit
 requests
-pillow
-openai
