@@ -202,7 +202,7 @@ tab1, tab2 = st.tabs(["🎒 Сбор рюкзака", "⚙️ Настройки
 
 # ================= ВКЛАДКА 1 =================
 with tab1:
-    day = st.selectbox("📅 День недели:", list(st.session_state.schedule.keys()))
+    day = st.radio("📅 День недели:", list(st.session_state.schedule.keys()), horizontal=True)
     
     st.subheader("🤖 Корректировка по тексту")
     teacher_msg = st.text_area("Вставьте сообщение от учителя:", placeholder="Вместо алгебры будет химия, принести циркуль.")
