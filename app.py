@@ -12,7 +12,7 @@ import random
 import gspread
 from google.oauth2.service_account import Credentials
 
-st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
+st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide", initial_sidebar_state="expanded")
 
 # ============================================================
 # КОНСТАНТЫ
@@ -356,7 +356,7 @@ st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;800&display=swap');
     html, body, [class*="css"] { font-family: 'Nunito', sans-serif; }
-    #MainMenu, footer, header, .stDeployButton { visibility: hidden; display: none; }
+    #MainMenu, footer, .stDeployButton { visibility: hidden; display: none; }
     
     /* Кнопки */
     .stButton>button {
