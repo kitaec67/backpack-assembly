@@ -139,6 +139,7 @@ def load_user_data(user_id):
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
     total_score, active_theme, unlocked, max_lives, streak = 0, "default", ["default"], DEFAULT_MAX_LIVES, 1
     last_login = str(datetime.date.today())
+    grade, class_letter = 7, "А"  # Значения по умолчанию
     err = None
     try:
         gc = get_gspread_client()
@@ -157,10 +158,12 @@ def load_user_data(user_id):
                 max_lives     = data.get("max_lives", DEFAULT_MAX_LIVES)
                 streak        = data.get("streak", 1)
                 last_login    = data.get("last_login", last_login)
+                grade         = data.get("grade", 7)
+                class_letter  = data.get("class_letter", "А")
     except Exception as e:
         if "not found" not in str(e).lower() and "APIError" not in str(e):
             err = f"Ошибка загрузки: {e}"
-    return items, sched, total_score, active_theme, unlocked, max_lives, streak, last_login, err
+    return items, sched, total_score, active_theme, unlocked, max_lives, streak, last_login, grade, class_letter, err
 
 def save_user_data():
     user_id = st.session_state.get("user_id")
@@ -174,6 +177,7 @@ def save_user_data():
             "total_score": st.session_state.total_score, "active_theme": st.session_state.active_theme,
             "unlocked_themes": st.session_state.unlocked_themes, "max_lives": st.session_state.max_lives,
             "streak": st.session_state.streak, "last_login": st.session_state.last_login,
+            "grade": st.session_state.grade, "class_letter": st.session_state.class_letter
         }
         json_string = json.dumps(data, ensure_ascii=False)
         cell = worksheet.find(user_id)
@@ -315,9 +319,8 @@ if "user_id" not in st.session_state:
             if not name or not pin.isdigit() or len(pin) != 4:
                 st.error("Пожалуйста, введите имя и 4-значный код (только цифры).")
             else:
-                # Создаем уникальный ID: Имя_Код (например, Вася_1234)
                 st.session_state.user_id = f"{name}_{pin}"
-                st.session_state.user_name = name # Сохраняем чистое имя для красивого отображения
+                st.session_state.user_name = name 
                 st.rerun()
     st.stop()
 
@@ -325,14 +328,21 @@ if "user_id" not in st.session_state:
 # 2. ЗАГРУЗКА ДАННЫХ
 # ============================================================
 if "items_db" not in st.session_state:
-    (_items, _sched, _score, _active, _unlocked, _max_lives, _streak, _last_login, _err) = load_user_data(st.session_state.user_id)
+    (_items, _sched, _score, _active, _unlocked, _max_lives, _streak, _last_login, _grade, _class_letter, _err) = load_user_data(st.session_state.user_id)
+    
     st.session_state.items_db, st.session_state.schedule = _items, _sched
     st.session_state.total_score, st.session_state.active_theme = _score, _active
     st.session_state.unlocked_themes, st.session_state.max_lives = _unlocked, _max_lives
     st.session_state.streak, st.session_state.last_login = _streak, _last_login
+    st.session_state.grade, st.session_state.class_letter = _grade, _class_letter # Добавили класс и букву
+    
     if _err: st.session_state["load_error"] = _err
 
-for _k, _v in {"active_theme": "default", "unlocked_themes": ["default"], "max_lives": DEFAULT_MAX_LIVES, "total_score": 0, "streak": 1, "last_login": str(datetime.date.today()), "toasts": [], "city": "Пермь"}.items():
+for _k, _v in {
+    "active_theme": "default", "unlocked_themes": ["default"], "max_lives": DEFAULT_MAX_LIVES, 
+    "total_score": 0, "streak": 1, "last_login": str(datetime.date.today()), 
+    "toasts": [], "city": "Пермь", "grade": 7, "class_letter": "А"
+}.items():
     if _k not in st.session_state: st.session_state[_k] = _v
 
 # ============================================================
@@ -402,8 +412,27 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     st.header("🎓 Профиль ученика")
-    grade = st.selectbox("Параллель (Класс):", options=list(range(1, 12)), index=6)
-    class_letter = st.text_input("Буква класса:", value="А").strip()
+    
+    # Функция для сохранения при изменении буквы класса
+    def update_class_letter():
+        st.session_state.class_letter = st.session_state.class_letter_input.strip()
+        save_user_data()
+        
+    # Теперь класс и буква привязаны к session_state и сохраняются при изменении!
+    grade = st.selectbox(
+        "Параллель (Класс):", 
+        options=list(range(1, 12)), 
+        index=st.session_state.grade - 1, 
+        key="grade", 
+        on_change=save_user_data
+    )
+    
+    st.text_input(
+        "Буква класса:", 
+        value=st.session_state.class_letter, 
+        key="class_letter_input", 
+        on_change=update_class_letter
+    )
 
     st.divider()
     st.header("🌤 Погода на завтра")
@@ -441,7 +470,8 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["🎒 Сбор рюкзака", "📅 Р
 with tab1:
     day = st.radio("📅 Выберите день:", list(st.session_state.schedule.keys()), horizontal=True)
     teacher_msg = st.text_area("Сообщение от учителя (если есть):", placeholder="Вместо алгебры будет химия...")
-    final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, grade)
+    # Используем класс из session_state
+    final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, st.session_state.grade)
 
     if logs:
         with st.expander("🧠 Лог изменений", expanded=True):
@@ -510,12 +540,13 @@ with tab2:
 with tab3:
     st.subheader("⚙️ Настройка расписания")
     edit_day = st.radio("День:", list(st.session_state.schedule.keys()), horizontal=True, key="edit_day")
-    allowed = [s for s in st.session_state.items_db.keys() if grade in SUBJECT_GRADES.get(s, [])]
+    # Используем класс из session_state
+    allowed = [s for s in st.session_state.items_db.keys() if st.session_state.grade in SUBJECT_GRADES.get(s, [])]
     opts = ["— Нет —"] + allowed
     curr_lessons = st.session_state.schedule[edit_day]
     count = st.number_input("Количество уроков:", min_value=0, max_value=12, value=len(curr_lessons), key=f"c_{edit_day}")
     invalid = [s for s in curr_lessons if s not in allowed]
-    if invalid: st.warning(f"⚠️ В расписании есть предметы не для {grade} класса: {', '.join(sorted(set(invalid)))}. Их можно заменить ниже.")
+    if invalid: st.warning(f"⚠️ В расписании есть предметы не для {st.session_state.grade} класса: {', '.join(sorted(set(invalid)))}. Их можно заменить ниже.")
     new_sched = []
     for i in range(int(count)):
         d_val = curr_lessons[i] if i < len(curr_lessons) else "— Нет —"
