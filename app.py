@@ -17,7 +17,6 @@ st.set_page_config(page_title="SmartPack", page_icon="🎒", layout="wide")
 # ============================================================
 # КОНСТАНТЫ
 # ============================================================
-# ВСТАВЬТЕ СЮДА ВАШУ ССЫЛКУ НА GOOGLE ТАБЛИЦУ
 SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1H_z62UGc3UA6XLyOx_V1OnAsNEmOE1IW2YjGBlmigJI/edit?gid=0#gid=0"
 
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_data.json")
@@ -135,7 +134,7 @@ def get_gspread_client():
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     return gspread.authorize(creds)
 
-def load_user_data(user_name):
+def load_user_data(user_id):
     items = copy.deepcopy(DEFAULT_ITEMS_DB)
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
     total_score, active_theme, unlocked, max_lives, streak = 0, "default", ["default"], DEFAULT_MAX_LIVES, 1
@@ -145,7 +144,7 @@ def load_user_data(user_name):
         gc = get_gspread_client()
         sh = gc.open_by_url(SPREADSHEET_URL)
         worksheet = sh.sheet1
-        cell = worksheet.find(user_name)
+        cell = worksheet.find(user_id)
         if cell:
             cell_value = worksheet.cell(cell.row, 2).value
             if cell_value:
@@ -164,8 +163,8 @@ def load_user_data(user_name):
     return items, sched, total_score, active_theme, unlocked, max_lives, streak, last_login, err
 
 def save_user_data():
-    user_name = st.session_state.get("user_name")
-    if not user_name: return
+    user_id = st.session_state.get("user_id")
+    if not user_id: return
     try:
         gc = get_gspread_client()
         sh = gc.open_by_url(SPREADSHEET_URL)
@@ -177,11 +176,11 @@ def save_user_data():
             "streak": st.session_state.streak, "last_login": st.session_state.last_login,
         }
         json_string = json.dumps(data, ensure_ascii=False)
-        cell = worksheet.find(user_name)
+        cell = worksheet.find(user_id)
         if cell:
             worksheet.update_cell(cell.row, 2, json_string)
         else:
-            worksheet.append_row([user_name, json_string])
+            worksheet.append_row([user_id, json_string])
     except Exception as e:
         st.error(f"Не удалось сохранить: {e}")
 
@@ -297,24 +296,36 @@ def flush_toasts():
     st.session_state.toasts = []
 
 # ============================================================
-# 1. АВТОРИЗАЦИЯ
+# 1. АВТОРИЗАЦИЯ (ИМЯ + ПИН-КОД)
 # ============================================================
-if "user_name" not in st.session_state:
+if "user_id" not in st.session_state:
     st.title("🎒 SmartPack")
-    st.info("👋 Добро пожаловать! Введите ваше имя, чтобы сохранять свой прогресс.")
+    st.info("👋 Добро пожаловать! Введите имя и придумайте 4-значный код. Если вы уже играли, введите имя и код, которые вводили раньше.")
+    
     with st.form("login_form"):
         name_input = st.text_input("Ваше имя:")
+        pin_input = st.text_input("Секретный код (4 цифры):", type="password", max_chars=4)
+        
         submit = st.form_submit_button("Войти в приложение")
-        if submit and name_input.strip():
-            st.session_state.user_name = name_input.strip()
-            st.rerun()
+        
+        if submit:
+            name = name_input.strip()
+            pin = pin_input.strip()
+            
+            if not name or not pin.isdigit() or len(pin) != 4:
+                st.error("Пожалуйста, введите имя и 4-значный код (только цифры).")
+            else:
+                # Создаем уникальный ID: Имя_Код (например, Вася_1234)
+                st.session_state.user_id = f"{name}_{pin}"
+                st.session_state.user_name = name # Сохраняем чистое имя для красивого отображения
+                st.rerun()
     st.stop()
 
 # ============================================================
 # 2. ЗАГРУЗКА ДАННЫХ
 # ============================================================
 if "items_db" not in st.session_state:
-    (_items, _sched, _score, _active, _unlocked, _max_lives, _streak, _last_login, _err) = load_user_data(st.session_state.user_name)
+    (_items, _sched, _score, _active, _unlocked, _max_lives, _streak, _last_login, _err) = load_user_data(st.session_state.user_id)
     st.session_state.items_db, st.session_state.schedule = _items, _sched
     st.session_state.total_score, st.session_state.active_theme = _score, _active
     st.session_state.unlocked_themes, st.session_state.max_lives = _unlocked, _max_lives
