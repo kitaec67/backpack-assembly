@@ -139,7 +139,7 @@ def load_user_data(user_id):
     sched = copy.deepcopy(DEFAULT_SCHEDULE)
     total_score, active_theme, unlocked, max_lives, streak = 0, "default", ["default"], DEFAULT_MAX_LIVES, 1
     last_login = str(datetime.date.today())
-    grade, class_letter = 7, "А"  # Значения по умолчанию
+    grade, class_letter = 7, "А"
     err = None
     try:
         gc = get_gspread_client()
@@ -300,8 +300,17 @@ def flush_toasts():
     st.session_state.toasts = []
 
 # ============================================================
-# 1. АВТОРИЗАЦИЯ (ИМЯ + ПИН-КОД)
+# 1. АВТОРИЗАЦИЯ С АВТОМАТИЧЕСКИМ ВХОДОМ (ЧЕРЕЗ ССЫЛКУ)
 # ============================================================
+# Если в ссылке есть ?uid=..., заходим автоматически
+if "user_id" not in st.session_state and "uid" in st.query_params:
+    user_id = st.query_params["uid"]
+    st.session_state.user_id = user_id
+    # Достаем чистое имя (отрезаем _1234 с конца)
+    st.session_state.user_name = user_id.rsplit("_", 1)[0]
+    st.rerun()
+
+# Если не залогинен — показываем экран входа
 if "user_id" not in st.session_state:
     st.title("🎒 SmartPack")
     st.info("👋 Добро пожаловать! Введите имя и придумайте 4-значный код. Если вы уже играли, введите имя и код, которые вводили раньше.")
@@ -319,8 +328,11 @@ if "user_id" not in st.session_state:
             if not name or not pin.isdigit() or len(pin) != 4:
                 st.error("Пожалуйста, введите имя и 4-значный код (только цифры).")
             else:
-                st.session_state.user_id = f"{name}_{pin}"
-                st.session_state.user_name = name 
+                new_uid = f"{name}_{pin}"
+                st.session_state.user_id = new_uid
+                st.session_state.user_name = name
+                # Сохраняем в ссылку, чтобы при обновлении страницы не выкидывало
+                st.query_params["uid"] = new_uid
                 st.rerun()
     st.stop()
 
@@ -334,7 +346,7 @@ if "items_db" not in st.session_state:
     st.session_state.total_score, st.session_state.active_theme = _score, _active
     st.session_state.unlocked_themes, st.session_state.max_lives = _unlocked, _max_lives
     st.session_state.streak, st.session_state.last_login = _streak, _last_login
-    st.session_state.grade, st.session_state.class_letter = _grade, _class_letter # Добавили класс и букву
+    st.session_state.grade, st.session_state.class_letter = _grade, _class_letter
     
     if _err: st.session_state["load_error"] = _err
 
@@ -413,12 +425,10 @@ with st.sidebar:
 
     st.header("🎓 Профиль ученика")
     
-    # Функция для сохранения при изменении буквы класса
     def update_class_letter():
         st.session_state.class_letter = st.session_state.class_letter_input.strip()
         save_user_data()
         
-    # Теперь класс и буква привязаны к session_state и сохраняются при изменении!
     grade = st.selectbox(
         "Параллель (Класс):", 
         options=list(range(1, 12)), 
@@ -446,6 +456,8 @@ with st.sidebar:
 
     st.divider()
     if st.button("🚪 Выйти / Сменить профиль", use_container_width=True):
+        # Очищаем и ссылку, и память
+        st.query_params.clear() 
         st.session_state.clear()
         st.rerun()
 
@@ -470,7 +482,6 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["🎒 Сбор рюкзака", "📅 Р
 with tab1:
     day = st.radio("📅 Выберите день:", list(st.session_state.schedule.keys()), horizontal=True)
     teacher_msg = st.text_area("Сообщение от учителя (если есть):", placeholder="Вместо алгебры будет химия...")
-    # Используем класс из session_state
     final_lessons, extra_items, logs = process_teacher_message(st.session_state.schedule[day], teacher_msg, st.session_state.grade)
 
     if logs:
@@ -540,7 +551,6 @@ with tab2:
 with tab3:
     st.subheader("⚙️ Настройка расписания")
     edit_day = st.radio("День:", list(st.session_state.schedule.keys()), horizontal=True, key="edit_day")
-    # Используем класс из session_state
     allowed = [s for s in st.session_state.items_db.keys() if st.session_state.grade in SUBJECT_GRADES.get(s, [])]
     opts = ["— Нет —"] + allowed
     curr_lessons = st.session_state.schedule[edit_day]
