@@ -302,15 +302,12 @@ def flush_toasts():
 # ============================================================
 # 1. АВТОРИЗАЦИЯ С АВТОМАТИЧЕСКИМ ВХОДОМ (ЧЕРЕЗ ССЫЛКУ)
 # ============================================================
-# Если в ссылке есть ?uid=..., заходим автоматически
 if "user_id" not in st.session_state and "uid" in st.query_params:
     user_id = st.query_params["uid"]
     st.session_state.user_id = user_id
-    # Достаем чистое имя (отрезаем _1234 с конца)
     st.session_state.user_name = user_id.rsplit("_", 1)[0]
     st.rerun()
 
-# Если не залогинен — показываем экран входа
 if "user_id" not in st.session_state:
     st.title("🎒 SmartPack")
     st.info("👋 Добро пожаловать! Введите имя и придумайте 4-значный код. Если вы уже играли, введите имя и код, которые вводили раньше.")
@@ -318,20 +315,17 @@ if "user_id" not in st.session_state:
     with st.form("login_form"):
         name_input = st.text_input("Ваше имя:")
         pin_input = st.text_input("Секретный код (4 цифры):", type="password", max_chars=4)
-        
         submit = st.form_submit_button("Войти в приложение")
         
         if submit:
             name = name_input.strip()
             pin = pin_input.strip()
-            
             if not name or not pin.isdigit() or len(pin) != 4:
                 st.error("Пожалуйста, введите имя и 4-значный код (только цифры).")
             else:
                 new_uid = f"{name}_{pin}"
                 st.session_state.user_id = new_uid
                 st.session_state.user_name = name
-                # Сохраняем в ссылку, чтобы при обновлении страницы не выкидывало
                 st.query_params["uid"] = new_uid
                 st.rerun()
     st.stop()
@@ -372,10 +366,18 @@ if st.session_state.last_login != today_str:
     save_user_data()
 
 # ============================================================
-# 4. КРАСИВЫЙ ИНТЕРФЕЙС (CSS)
+# 4. КРАСИВЫЙ ИНТЕРФЕЙС (CSS + ЦЕНТРИРОВАНИЕ)
 # ============================================================
 st.markdown("""
 <style>
+    /* ЦЕНТРИРУЕМ КОНТЕНТ И ОГРАНИЧИВАЕМ ШИРИНУ */
+    .block-container {
+        max-width: 1100px !important; 
+        padding-top: 2rem !important;
+        padding-bottom: 2rem !important;
+        margin: 0 auto !important;
+    }
+
     @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;800&display=swap');
     html, body, [class*="css"] { font-family: 'Nunito', sans-serif; }
     #MainMenu, footer, .stDeployButton { visibility: hidden; display: none; }
@@ -403,7 +405,6 @@ if css: st.markdown(css, unsafe_allow_html=True)
 with st.sidebar:
     if "load_error" in st.session_state: st.warning(st.session_state.pop("load_error"))
 
-    # Карточка профиля
     st.markdown(f"""
     <div style="background: linear-gradient(135deg, #00796b, #4db6ac); padding: 20px; border-radius: 15px; color: white; text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.2); margin-bottom: 20px;">
         <h3 style="margin-top: 0; color: white !important; margin-bottom: 5px;">👤 {st.session_state.user_name}</h3>
@@ -456,13 +457,12 @@ with st.sidebar:
 
     st.divider()
     if st.button("🚪 Выйти / Сменить профиль", use_container_width=True):
-        # Очищаем и ссылку, и память
         st.query_params.clear() 
         st.session_state.clear()
         st.rerun()
 
 # ============================================================
-# 6. ГЛАВНАЯ СТРАНИЦА (Приветствие)
+# 6. ГЛАВНАЯ СТРАНИЦА
 # ============================================================
 now = datetime.datetime.now()
 greeting = "Доброе утро! ☀️" if 5 <= now.hour < 12 else ("Добрый день! 🌤" if 12 <= now.hour < 18 else "Добрый вечер! 🌙")
@@ -653,49 +653,58 @@ with tab5:
 
     def render_theme_shop(col, theme: dict):
         with col:
-            st.markdown(f"### {theme['name']}")
-            tid = theme["id"]
-            if tid not in st.session_state.unlocked_themes:
-                if st.button(f"Купить за {theme['price']} очков", key=f"buy_{tid}"):
-                    if st.session_state.total_score >= theme["price"]:
-                        st.session_state.total_score -= theme["price"]
-                        st.session_state.unlocked_themes.append(tid)
-                        st.session_state.active_theme = tid
-                        save_user_data(); queue_toast("✅ Тема куплена и включена!", icon="🎨"); st.rerun()
-                    else: st.error("Недостаточно очков!")
-            else:
-                if st.session_state.active_theme == tid:
-                    st.success("✅ Активно")
-                    if st.button("Выключить тему", key=f"disable_{tid}"):
-                        st.session_state.active_theme = "default"
-                        save_user_data(); st.rerun()
+            with st.container(border=True):
+                st.markdown(f"### {theme['name']}")
+                tid = theme["id"]
+                st.write("") 
+                if tid not in st.session_state.unlocked_themes:
+                    if st.button(f"Купить за {theme['price']} очков", key=f"buy_{tid}", use_container_width=True):
+                        if st.session_state.total_score >= theme["price"]:
+                            st.session_state.total_score -= theme["price"]
+                            st.session_state.unlocked_themes.append(tid)
+                            st.session_state.active_theme = tid
+                            save_user_data(); queue_toast("✅ Тема куплена и включена!", icon="🎨"); st.rerun()
+                        else: st.error("Недостаточно очков!")
                 else:
-                    st.info("✅ Куплено")
-                    if st.button("Включить тему", key=f"enable_{tid}"):
-                        st.session_state.active_theme = tid
-                        save_user_data(); st.rerun()
+                    if st.session_state.active_theme == tid:
+                        st.success("✅ Активно")
+                        if st.button("Выключить тему", key=f"disable_{tid}", use_container_width=True):
+                            st.session_state.active_theme = "default"
+                            save_user_data(); st.rerun()
+                    else:
+                        st.info("✅ Куплено")
+                        if st.button("Включить тему", key=f"enable_{tid}", use_container_width=True):
+                            st.session_state.active_theme = tid
+                            save_user_data(); st.rerun()
 
-    col1, col2 = st.columns(2)
+    col1, col2 = st.columns(2, gap="large")
+    
     with col1:
-        st.markdown("### ❤️ Увеличить запас жизней")
-        st.write(f"Увеличивает максимальный запас жизней на 1. Сейчас: **{st.session_state.max_lives}**")
-        if st.button(f"Купить за {EXTRA_LIFE_PRICE} очков", key="buy_life"):
-            if st.session_state.total_score >= EXTRA_LIFE_PRICE:
-                st.session_state.total_score -= EXTRA_LIFE_PRICE
-                st.session_state.max_lives += 1
-                st.session_state.game_lives = min(st.session_state.game_lives + 1, st.session_state.max_lives)
-                if st.session_state.game_lives > 0 and st.session_state.game_finished: st.session_state.game_finished = False
-                save_user_data(); queue_toast("❤️ Запас жизней увеличен!", icon="💪"); st.rerun()
-            else: st.error("Недостаточно очков!")
+        with st.container(border=True):
+            st.markdown("### ❤️ Увеличить запас жизней")
+            st.write(f"Увеличивает максимальный запас жизней на 1. Сейчас: **{st.session_state.max_lives}**")
+            st.write("")
+            if st.button(f"Купить за {EXTRA_LIFE_PRICE} очков", key="buy_life", use_container_width=True):
+                if st.session_state.total_score >= EXTRA_LIFE_PRICE:
+                    st.session_state.total_score -= EXTRA_LIFE_PRICE
+                    st.session_state.max_lives += 1
+                    st.session_state.game_lives = min(st.session_state.game_lives + 1, st.session_state.max_lives)
+                    if st.session_state.game_lives > 0 and st.session_state.game_finished: st.session_state.game_finished = False
+                    save_user_data(); queue_toast("❤️ Запас жизней увеличен!", icon="💪"); st.rerun()
+                else: st.error("Недостаточно очков!")
+                
     render_theme_shop(col2, SHOP_THEMES[0])
 
-    col3, col4 = st.columns(2)
+    col3, col4 = st.columns(2, gap="large")
     render_theme_shop(col3, SHOP_THEMES[1])
+    
     with col4:
-        st.markdown("### 🎁 Секретный совет")
-        st.write("Покупает случайный школьный лайфхак.")
-        if st.button(f"Купить за {TIP_PRICE} очков", key="buy_tip"):
-            if st.session_state.total_score >= TIP_PRICE:
-                st.session_state.total_score -= TIP_PRICE
-                save_user_data(); queue_toast(random.choice(TIPS), icon="💡"); st.rerun()
-            else: st.error("Недостаточно очков!")
+        with st.container(border=True):
+            st.markdown("### 🎁 Секретный совет")
+            st.write("Покупает случайный школьный лайфхак.")
+            st.write("")
+            if st.button(f"Купить за {TIP_PRICE} очков", key="buy_tip", use_container_width=True):
+                if st.session_state.total_score >= TIP_PRICE:
+                    st.session_state.total_score -= TIP_PRICE
+                    save_user_data(); queue_toast(random.choice(TIPS), icon="💡"); st.rerun()
+                else: st.error("Недостаточно очков!")
