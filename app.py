@@ -298,6 +298,48 @@ def flush_toasts():
     for msg, icon in st.session_state.toasts:
         st.toast(msg, icon=icon)
     st.session_state.toasts = []
+def inject_snow():
+    import random
+    snowflakes = ""
+    # Генерируем 50 снежинок со случайными параметрами
+    for _ in range(50):
+        left = random.randint(0, 100)
+        duration = random.uniform(3.0, 8.0)
+        delay = random.uniform(0, 5)
+        size = random.randint(3, 8)
+        opacity = random.uniform(0.3, 0.8)
+        snowflakes += f'<div class="snowflake" style="left:{left}vw; animation-duration:{duration}s; animation-delay:-{delay}s; width:{size}px; height:{size}px; opacity:{opacity};"></div>'
+    
+    snow_html = f"""
+    <style>
+        .snow-container {{
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none; /* Пропускает клики сквозь снег */
+            z-index: 9999;
+            overflow: hidden;
+        }}
+        .snowflake {{
+            position: absolute;
+            top: -10px;
+            background-color: white;
+            border-radius: 50%;
+            filter: blur(1px);
+            animation-name: fall;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
+        }}
+        @keyframes fall {{
+            0% {{ transform: translateY(-10vh) translateX(0); }}
+            100% {{ transform: translateY(110vh) translateX(20px); }}
+        }}
+    </style>
+    <div class="snow-container">{snowflakes}</div>
+    """
+    st.markdown(snow_html, unsafe_allow_html=True)
 
 # ============================================================
 # 1. АВТОРИЗАЦИЯ С АВТОМАТИЧЕСКИМ ВХОДОМ (ЧЕРЕЗ ССЫЛКУ)
