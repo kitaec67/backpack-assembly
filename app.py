@@ -446,6 +446,8 @@ if css: st.markdown(css, unsafe_allow_html=True)
 # ============================================================
 with st.sidebar:
     if "load_error" in st.session_state: st.warning(st.session_state.pop("load_error"))
+    
+    st.checkbox("❄️ Включить снегопад", value=st.session_state.get("snow_enabled", True), key="snow_enabled")
 
     st.markdown(f"""
     <div style="background: linear-gradient(135deg, #00796b, #4db6ac); padding: 20px; border-radius: 15px; color: white; text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.2); margin-bottom: 20px;">
@@ -750,3 +752,8 @@ with tab5:
                     st.session_state.total_score -= TIP_PRICE
                     save_user_data(); queue_toast(random.choice(TIPS), icon="💡"); st.rerun()
                 else: st.error("Недостаточно очков!")
+                # ============================================================
+# 8. ЗИМНЯЯ АТМОСФЕРА
+# ============================================================
+if st.session_state.get("snow_enabled", True):
+    inject_snow()
